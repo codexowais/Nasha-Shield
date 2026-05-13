@@ -3,15 +3,12 @@ VoiceAnchor — Voice Processor Service
 Audio upload, transcription, and emotional voice analysis.
 """
 import os
-import json
 import logging
-import random
-from pathlib import Path
 from typing import Optional
 
 from backend.schemas.voice import VoiceAnalysisResponse, EmotionScores
 from backend.utils.fallbacks import get_voice_fallback
-from backend.config.settings import GEMINI_API_KEY, OPENAI_API_KEY, TEMP_AUDIO_DIR
+from backend.config.settings import GEMINI_API_KEY, OPENAI_API_KEY, DEMO_MODE, DEMO_TRANSCRIPT
 
 logger = logging.getLogger("voiceanchor.voice")
 
@@ -19,17 +16,27 @@ logger = logging.getLogger("voiceanchor.voice")
 def _analyze_transcript_emotions(transcript: str) -> tuple[EmotionScores, float, str]:
     """Heuristic emotion analysis from transcript text."""
     text_lower = transcript.lower()
+    words = [word.strip(".,!?;:\"'()[]{}").lower() for word in text_lower.split()]
+    word_count = max(len(words), 1)
 
     # Keyword-based emotion scoring
     sadness_kw = ["sad", "cry", "tears", "miss", "lost", "hurt", "pain", "depressed", "empty", "alone"]
-    anxiety_kw = ["worried", "anxious", "nervous", "panic", "stress", "overwhelmed", "racing", "can't breathe", "shaking"]
+    anxiety_kw = ["worried", "anxious", "nervous", "panic", "stress", "overwhelmed", "racing", "can't breathe", "shaking", "craving", "urge", "relapse"]
     anger_kw = ["angry", "mad", "furious", "hate", "rage", "frustrated", "annoyed", "sick of"]
     fear_kw = ["scared", "afraid", "terrified", "fear", "dread", "nightmare", "dangerous"]
     calm_kw = ["calm", "peaceful", "relaxed", "serene", "okay", "fine", "good", "better", "grateful", "hopeful"]
 
     def score_emotion(keywords):
-        count = sum(1 for kw in keywords if kw in text_lower)
-        return min(count * 0.15 + random.uniform(0.05, 0.15), 1.0)
+        match_count = 0
+        for kw in keywords:
+            if " " in kw:
+                match_count += text_lower.count(kw)
+            else:
+                match_count += words.count(kw)
+
+        density_boost = min(match_count / max(word_count, 8) * 2.5, 0.45)
+        phrase_boost = min(match_count * 0.12, 0.55)
+        return min(0.08 + density_boost + phrase_boost, 1.0)
 
     sadness = score_emotion(sadness_kw)
     anxiety = score_emotion(anxiety_kw)
@@ -60,7 +67,7 @@ def _analyze_transcript_emotions(transcript: str) -> tuple[EmotionScores, float,
     )
 
     # Calculate stress score
-    stress_score = round(min((sadness * 20 + anxiety * 30 + anger * 15 + fear * 25 - calmness * 10), 100), 1)
+    stress_score = round(min((sadness * 22 + anxiety * 38 + anger * 18 + fear * 28 - calmness * 8), 100), 1)
     stress_score = max(0, stress_score)
 
     # Determine risk level
@@ -124,8 +131,14 @@ async def process_voice(audio_path: str, original_filename: str) -> VoiceAnalysi
         if not transcript:
             transcript = await _transcribe_with_gemini(audio_path)
         if not transcript:
+            if DEMO_MODE:
+                transcript = DEMO_TRANSCRIPT.strip()
+                logger.info("Using DEMO_TRANSCRIPT fallback for voice analysis.")
+            else:
+                transcript = ""
+
+        if not transcript:
             transcript = "[Transcription service unavailable. Please ensure API keys are configured.]"
-            # Return fallback with a note
             fallback = get_voice_fallback()
             fallback.transcript = transcript
             return fallback

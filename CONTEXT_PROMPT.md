@@ -366,3 +366,158 @@ C:\Users\owais\Documents\Nasha Shield Ai\
 ```
 
 This is the complete context. The backend is finished and functional. The frontend needs to be built from the scaffolded Next.js project. Focus on making it visually stunning, emotionally powerful, and demo-ready.
+
+---
+
+## CHRONOLOGICAL ENGINEERING NOTES - 2026-05-13 - BACKEND/AI SCOPE UPDATE
+
+### Scope Clarification
+- Current responsible role: backend and AI systems only.
+- Frontend is owned by another teammate/agent and must not be modified by this role.
+- Backend API contracts remain immutable. No route names, request fields, response fields, or enum strings were changed.
+- Any future backend/AI changes must preserve the existing frontend integration contract:
+  - `GET /health`
+  - `POST /api/analyze-relapse`
+  - `POST /api/analyze-voice`
+
+### Phase 1 Context Analysis Summary
+- System architecture remains a FastAPI backend plus scaffolded Next.js frontend.
+- Backend is the source of truth for AI inference, fallback safety, validation, and crisis-risk outputs.
+- Relapse pipeline:
+  1. `routes/relapse.py` accepts `RelapseAnalysisRequest`.
+  2. `services/relapse_analyzer.py` tries Gemini first.
+  3. If Gemini fails or is unavailable, deterministic heuristic analysis returns a valid `RelapseAnalysisResponse`.
+  4. Endpoint never crashes the frontend; it returns fallback-compatible structured JSON.
+- Voice pipeline:
+  1. `routes/voice.py` accepts multipart audio upload.
+  2. `services/voice_processor.py` tries OpenAI Whisper first.
+  3. If Whisper fails, Gemini transcription is attempted.
+  4. If transcription is unavailable, deterministic fallback behavior is used.
+  5. Transcript emotion scoring maps text to sadness/anxiety/anger/fear/calmness and derives stress score plus risk level.
+- Shared schemas live in:
+  - `backend/schemas/relapse.py`
+  - `backend/schemas/voice.py`
+- AI prompts live in:
+  - `backend/prompts/templates.py`
+
+### Phase 2 Implementation Plan Chosen
+- Keep backend API compatibility unchanged.
+- Improve demo stability and deterministic AI behavior.
+- Harden AI parsing so Gemini output cannot break the response schema.
+- Add environment-configurable voice demo fallback for no-key demo environments.
+- Avoid frontend implementation work.
+
+### Phase 3 Development Completed
+- Updated `backend/services/relapse_analyzer.py`:
+  - Added robust Gemini JSON extraction from plain JSON or markdown-wrapped JSON.
+  - Added AI payload normalization before constructing `RelapseAnalysisResponse`.
+  - Clamps `risk_score` to `0-100`.
+  - Forces `risk_level` to `low | medium | high`.
+  - Ensures `emotion_detected` is a list with stable fallback values.
+  - Ensures `summary` is non-empty and useful.
+  - Ensures `recommended_actions` contains enough actionable items, otherwise falls back to heuristic actions.
+- Updated `backend/services/voice_processor.py`:
+  - Removed random scoring from transcript emotion analysis.
+  - Voice emotion scoring is now deterministic for identical transcript input.
+  - Added addiction-recovery-specific anxiety keywords: `craving`, `urge`, `relapse`.
+  - Recalibrated voice stress scoring so recovery-risk language can produce a more demo-useful medium risk score.
+  - Added controlled demo transcript fallback when transcription APIs are unavailable and `DEMO_MODE=true`.
+- Updated `backend/config/settings.py`:
+  - Added `DEMO_MODE`.
+  - Added `DEMO_TRANSCRIPT`.
+- Updated `.env.example`:
+  - Documented `DEMO_MODE=false`.
+  - Documented `DEMO_TRANSCRIPT=`.
+
+### Updated Environment Variables
+```env
+GEMINI_API_KEY=
+OPENAI_API_KEY=
+HOST=0.0.0.0
+PORT=8000
+DEBUG=true
+FRONTEND_URL=http://localhost:3000
+
+# Demo fallback controls
+DEMO_MODE=false
+DEMO_TRANSCRIPT=
+```
+
+### Shared API Contract Status
+- No API contract changes.
+- `RelapseAnalysisRequest` unchanged.
+- `RelapseAnalysisResponse` unchanged.
+- `VoiceAnalysisResponse` unchanged.
+- `EmotionScores` unchanged.
+- Existing frontend clients can continue calling the backend exactly as before.
+
+### Integration Validation Completed
+- In-memory syntax validation passed for all Python files in `backend/`.
+- `GET /health` returned:
+```json
+{ "status": "ok", "service": "voiceanchor-api", "version": "1.0.0" }
+```
+- `POST /api/analyze-relapse` returned HTTP 200 with valid immutable response schema.
+- `POST /api/analyze-voice` returned HTTP 200 with valid immutable response schema.
+- Determinism check passed: identical transcript input now returns identical emotion scores, stress score, and risk level.
+- Demo-mode check passed: with `DEMO_MODE=true` and `DEMO_TRANSCRIPT` configured, voice analysis returns the demo transcript plus deterministic emotion scoring even without transcription API keys.
+
+### Known Risks
+- Real audio transcription still depends on OpenAI or Gemini availability unless `DEMO_MODE=true`.
+- Voice emotion analysis is transcript-text heuristic, not acoustic/prosodic analysis.
+- Gemini can still return weak content, but normalization now prevents malformed schema output from reaching the frontend.
+- `DEMO_MODE=true` should be used only for demos or no-key environments because it substitutes a configured transcript when transcription APIs fail.
+
+### Fallback Strategy Update
+- Relapse fallback remains heuristic and always schema-valid.
+- Voice fallback now has two layers:
+  1. If `DEMO_MODE=true`, use `DEMO_TRANSCRIPT` and run deterministic emotion analysis.
+  2. If `DEMO_MODE=false`, return the existing safe fallback response with unavailable-transcription message.
+
+### Pending Backend/AI Tasks
+- Optional: add lightweight unit tests for relapse normalization and voice deterministic scoring.
+- Optional: add request-level logging IDs for easier demo debugging.
+- Optional: add a backend-only `/docs` demo checklist in README without touching frontend code.
+- Do not add new API routes unless the team agrees on shared contracts first.
+
+---
+
+## CHRONOLOGICAL ENGINEERING NOTES - 2026-05-13 - BACKEND TEST RUN
+
+### Tests Executed
+- In-process FastAPI smoke tests using `fastapi.testclient.TestClient`.
+- Live Uvicorn server smoke test on `127.0.0.1:8000`.
+
+### In-Process Results
+- `GET /health` passed with:
+```json
+{ "status": "ok", "service": "voiceanchor-api", "version": "1.0.0" }
+```
+- `POST /api/analyze-relapse` passed with HTTP 200 and valid immutable response fields:
+  - `risk_level`
+  - `risk_score`
+  - `emotion_detected`
+  - `summary`
+  - `recommended_actions`
+  - `needs_escalation`
+- `POST /api/analyze-voice` passed with HTTP 200 and valid immutable response fields:
+  - `transcript`
+  - `stress_score`
+  - `emotion_scores`
+  - `voice_risk_level`
+  - `confidence`
+- Deterministic voice scoring check passed: identical transcript input returned identical emotion scores, stress score, and risk level.
+
+### Live Server Results
+- Started Uvicorn with:
+```bash
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+- `GET http://127.0.0.1:8000/health` passed.
+- `POST http://127.0.0.1:8000/api/analyze-relapse` passed with HTTP 200 and valid schema.
+- Server was stopped cleanly after smoke testing.
+
+### Test Conclusion
+- Backend and AI contracts are currently stable for demo integration.
+- No schema changes were introduced during testing.
+- Remaining optional validation: live multipart voice upload against Uvicorn with a real audio file.

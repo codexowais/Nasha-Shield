@@ -1,4 +1,4 @@
-# 🧠 VoiceAnchor — Full Project Context Prompt
+# 🧠 VoiceAnchor (Nasha Shield AI) — Full Project Context Prompt
 
 > **Use this prompt to give any AI model complete context about the VoiceAnchor project so it can continue building where we left off.**
 
@@ -16,257 +16,186 @@
 ## 📍 CURRENT STATE — WHAT HAS BEEN BUILT
 
 ### ✅ Backend (FastAPI — Python) — FULLY BUILT
-The entire backend is complete and functional. It lives in `backend/` and includes:
+The backend has TWO coexisting layers that both work together:
 
-#### File Structure:
+#### Layer 1: Original Flat Backend (in `backend/` root)
+These files are imported directly by `main.py`:
+- `main.py` — FastAPI app entry point (port 8000, CORS for localhost:3000 + 5173)
+- `models.py` — Pydantic models for RiskRequest/Response, VoiceRiskRequest/Response, DashboardStats
+- `risk_engine.py` — Rule-based risk analysis engine with keyword detection
+- `voice_engine.py` — Voice behaviour analysis (speaking rate, pause count, volume, repeated words)
+- `empathy_service.py` — **UPGRADED** — Emotionally intelligent response templates with variety and warmth
+- `safety_filter.py` — Safe language filtering for all outputs
+- `alert_service.py` — Twilio SMS crisis alerts
+- `demo_cases.py` — Pre-built demo cases for judge testing
+
+Original endpoints:
+- `GET /health`, `GET /api/health`, `GET /` — health check
+- `POST /analyze`, `POST /api/analyze-risk`, etc. — text risk analysis
+- `POST /analyze-voice`, `POST /api/analyze-voice` — voice transcript analysis
+- `GET /demo-cases`, `GET /api/demo` — demo case data
+- `GET /dashboard`, `GET /api/dashboard-stats` — aggregate stats
+
+#### Layer 2: VoiceAnchor Modular Backend (in `backend/routes/`, `backend/services/`, `backend/schemas/`)
+These are registered as FastAPI routers in `main.py`:
+
 ```
 backend/
-├── main.py                    # FastAPI app entry point (port 8000, CORS configured for localhost:3000)
-├── requirements.txt           # Dependencies: fastapi, uvicorn, pydantic, google-generativeai, openai, python-dotenv, etc.
 ├── config/
-│   ├── __init__.py
-│   └── settings.py            # Env vars: GEMINI_API_KEY, OPENAI_API_KEY, HOST, PORT, FRONTEND_URL, audio config
+│   └── settings.py            # Env vars: GEMINI_API_KEY, OPENAI_API_KEY, DEMO_MODE, etc.
 ├── schemas/
-│   ├── __init__.py
-│   ├── relapse.py             # RelapseAnalysisRequest, RelapseAnalysisResponse, ErrorResponse (Pydantic models)
-│   └── voice.py               # EmotionScores, VoiceAnalysisResponse (Pydantic models)
+│   ├── relapse.py             # RelapseAnalysisRequest/Response (Pydantic — IMMUTABLE)
+│   └── voice.py               # EmotionScores, VoiceAnalysisResponse (Pydantic — IMMUTABLE)
 ├── routes/
-│   ├── __init__.py
-│   ├── health.py              # GET /health
+│   ├── health.py              # GET /health (not registered to avoid conflict)
 │   ├── relapse.py             # POST /api/analyze-relapse
-│   └── voice.py               # POST /api/analyze-voice (multipart file upload)
+│   ├── voice.py               # POST /api/analyze-voice (file upload version)
+│   ├── crisis.py              # POST /api/crisis-chat ← NEW
+│   └── journal.py             # POST /api/journal-reflect ← NEW
 ├── services/
-│   ├── __init__.py
-│   ├── relapse_analyzer.py    # Gemini AI + heuristic fallback relapse analysis
-│   └── voice_processor.py     # OpenAI Whisper / Gemini transcription + heuristic emotion scoring
+│   ├── relapse_analyzer.py    # Gemini AI + holistic heuristic relapse analysis (15 emotion patterns)
+│   ├── voice_processor.py     # Whisper/Gemini transcription + AI emotion analysis + heuristic fallback
+│   ├── crisis_responder.py    # Compassionate crisis conversation service ← NEW
+│   └── journal_reflector.py   # Mentor-like journal reflection generation ← NEW
 ├── prompts/
-│   ├── __init__.py
-│   └── templates.py           # RELAPSE_ANALYSIS_SYSTEM_PROMPT, RELAPSE_ANALYSIS_USER_PROMPT, EMOTION_ANALYSIS_PROMPT
+│   └── templates.py           # COMPLETE emotional intelligence prompt framework ← UPGRADED
 └── utils/
-    ├── __init__.py
-    └── fallbacks.py           # Deterministic fallback responses (never crash the frontend)
+    └── fallbacks.py           # Deterministic fallback responses (never crash)
 ```
 
-#### API Contracts (IMMUTABLE — do NOT change these schemas):
+### ✅ Emotional Intelligence Framework — FULLY BUILT
 
-**`GET /health`**
+The core AI identity prompt (`VOICEANCHOR_IDENTITY`) defines the emotional tone for ALL AI interactions:
+- Compassionate, calm, supportive, emotionally aware
+- Never shames, guilts, diagnoses, or uses clinical language
+- Detects: anxiety, hopelessness, shame, loneliness, overwhelm, frustration, sadness, fear, guilt, cravings, numbness, panic, isolation, exhaustion
+- Recommends: grounding exercises, breathing techniques, journaling, hydration, support outreach, mindfulness
+- Escalation: detects relapse intent, hopelessness, emotional collapse → calm encouragement to seek help
+
+#### Prompt Templates Available:
+| Prompt | Purpose | Output |
+|--------|---------|--------|
+| `RELAPSE_ANALYSIS_SYSTEM_PROMPT` | Journal + biometric risk analysis | Structured JSON |
+| `RELAPSE_ANALYSIS_USER_PROMPT` | Formats user data into analysis request | Structured JSON |
+| `VOICE_EMOTION_SYSTEM_PROMPT` | Voice transcript emotional inference | Structured JSON |
+| `VOICE_EMOTION_USER_PROMPT` | Formats transcript for emotion analysis | Structured JSON |
+| `CRISIS_CONVERSATION_SYSTEM_PROMPT` | Crisis chat — warm, 2-4 sentence responses | Natural language |
+| `CRISIS_CONVERSATION_USER_PROMPT` | Formats crisis message with context | Natural language |
+| `JOURNAL_REFLECTION_SYSTEM_PROMPT` | Mentor-like reflection on journal entries | Natural language |
+| `JOURNAL_REFLECTION_USER_PROMPT` | Formats journal for reflection generation | Natural language |
+
+---
+
+## 🔌 API CONTRACTS
+
+### Original NashaShield Endpoints:
+
+**`POST /analyze` (or `/api/analyze-risk`)**
 ```json
-{ "status": "ok", "service": "voiceanchor-api", "version": "1.0.0" }
+// Request
+{ "text": "user input text" }
+// Response
+{ "success": true, "risk_level": "LOW|MEDIUM|HIGH|CRITICAL", "risk_score": 0-100, "confidence": 0-1, "detected_triggers": [], "summary": "", "explanation": "", "recommendation": "", "recommendations": [], "empathetic_response": "", "emergency": false, "source": "", "sms_sent": false }
 ```
+
+**`POST /analyze-voice` (or `/api/analyze-voice`)**
+```json
+// Request
+{ "transcript": "spoken text", "voice_features": { "speaking_rate": "", "pause_count": 0, "volume_level": "", "repeated_words": [] } }
+// Response (same as above + voice_indicators, voice_score, transcript)
+```
+
+### VoiceAnchor Modular Endpoints (IMMUTABLE schemas):
 
 **`POST /api/analyze-relapse`**
-Request:
 ```json
-{
-  "journal_text": "string (required, min 1 char)",
-  "stress_level": "int 0-10 (default 5)",
-  "sleep_hours": "float 0-24 (default 7)",
-  "craving_level": "int 0-10 (default 3)"
-}
+// Request
+{ "journal_text": "string (required)", "stress_level": 0-10, "sleep_hours": 0-24, "craving_level": 0-10 }
+// Response
+{ "risk_level": "low|medium|high", "risk_score": 0-100, "emotion_detected": [], "summary": "", "recommended_actions": [], "needs_escalation": false }
 ```
-Response:
+
+**`POST /api/analyze-voice` (file upload version)**
+Request: `multipart/form-data` with `file` field (.mp3, .wav, .m4a, .webm, .ogg, max 25MB)
 ```json
-{
-  "risk_level": "low | medium | high",
-  "risk_score": 0-100,
-  "emotion_detected": ["anxiety", "hopelessness", ...],
-  "summary": "Compassionate 2-3 sentence assessment",
-  "recommended_actions": ["action1", "action2", ...],
-  "needs_escalation": false
-}
+// Response
+{ "transcript": "", "stress_score": 0-100, "emotion_scores": { "sadness": 0-1, "anxiety": 0-1, "anger": 0-1, "fear": 0-1, "calmness": 0-1 }, "voice_risk_level": "low|medium|high", "confidence": 0-1 }
 ```
 
-**`POST /api/analyze-voice`**
-Request: `multipart/form-data` with `file` field (accepts .mp3, .wav, .m4a, .webm, .ogg, max 25MB)
-Response:
+**`POST /api/crisis-chat`** ← NEW
 ```json
-{
-  "transcript": "transcribed text",
-  "stress_score": 0-100,
-  "emotion_scores": {
-    "sadness": 0-1,
-    "anxiety": 0-1,
-    "anger": 0-1,
-    "fear": 0-1,
-    "calmness": 0-1
-  },
-  "voice_risk_level": "low | medium | high",
-  "confidence": 0-1
-}
+// Request
+{ "message": "user's message", "risk_level": "optional", "emotions": ["optional"], "stress_level": 0-10 }
+// Response
+{ "response": "compassionate AI response", "risk_level": "low|medium|high", "emotions": [], "needs_escalation": false }
 ```
 
-#### Backend Intelligence Details:
-- **Relapse Analyzer:** Tries Gemini API first (gemini-1.5-flash, temperature 0.3). If that fails, falls back to a keyword-based heuristic that scores risk using weighted stress (3.5x) + craving (4.5x) + sleep penalty. Detects 11 emotion categories via keyword matching. Checks for danger keywords for escalation.
-- **Voice Processor:** Tries OpenAI Whisper first, then Gemini for transcription. Emotion analysis is keyword-based from the transcript. Calculates stress score from weighted emotion scores. Confidence is based on transcript word count. Temp files are cleaned up.
-- **Fallbacks:** Every endpoint has a hardcoded fallback response. The frontend will NEVER receive a crash or malformed response.
-- **Error format:** `{ "error": true, "message": "Processing failed" }`
-- **Run command:** `python -m uvicorn backend.main:app --reload` from project root, or `python backend/main.py`
-
-### ✅ Frontend (Next.js) — SCAFFOLDED ONLY
-A Next.js project has been initialized in `frontend/` with:
-- Next.js 16.2.6 (App Router)
-- React 19.2.4
-- TypeScript
-- Tailwind CSS v4
-- ESLint configured
-- Default boilerplate pages (NOT customized yet)
-
-```
-frontend/
-├── app/
-│   ├── layout.tsx      # Default Next.js layout
-│   ├── page.tsx        # Default boilerplate landing page
-│   ├── globals.css     # Default Tailwind globals
-│   └── favicon.ico
-├── public/
-├── package.json
-├── tsconfig.json
-├── next.config.ts
-├── postcss.config.mjs
-├── eslint.config.mjs
-└── node_modules/
-```
-
-**Frontend dependencies NOT yet installed:** framer-motion, recharts, shadcn/ui, lucide-react, clsx, tailwind-merge
-
-### ✅ Environment Configuration
-`.env.example` exists at project root with:
-```
-GEMINI_API_KEY=
-OPENAI_API_KEY=
-HOST=0.0.0.0
-PORT=8000
-DEBUG=true
-FRONTEND_URL=http://localhost:3000
+**`POST /api/journal-reflect`** ← NEW
+```json
+// Request
+{ "journal_text": "entry text", "risk_level": "low|medium|high" }
+// Response
+{ "reflection": "warm, mentor-like reflection (3-5 sentences)" }
 ```
 
 ---
 
-## 🚧 WHAT STILL NEEDS TO BE BUILT
+## 🧠 AI Intelligence Details
 
-### Frontend — EVERYTHING (this is the main remaining work)
+### Relapse Analyzer (`relapse_analyzer.py`):
+- **15 emotion pattern categories** with severity-weighted phrase matching
+- Weights: craving intensity (1.8x), hopelessness (1.5x), panic (1.4x), overwhelm + isolation (1.3x), shame + numbness (1.2x), loneliness (1.1x), recovery motivation (-0.8x, reduces risk)
+- Escalation phrases: suicide, overdose, relapse, "can't stop", "want to die", etc.
+- Compassionate summaries reference specific user words, never sound clinical
+- Tailored actions match detected emotions (not generic lists)
+- Risk score = (stress × 3.5) + (craving × 4.5) + sleep_penalty + text_emotional_load - recovery_motivation_reduction
 
-#### 1️⃣ Install remaining dependencies:
+### Voice Processor (`voice_processor.py`):
+- Transcription chain: OpenAI Whisper → Gemini → Demo transcript → Fallback
+- AI emotion analysis via Gemini with `VOICE_EMOTION_SYSTEM_PROMPT`
+- Heuristic fallback: keyword scoring + high-risk phrase detection + recovery phrase awareness
+- Confidence: based on word count + AI availability
+
+### Crisis Responder (`crisis_responder.py`):
+- Pre-written compassionate responses for low/medium/high risk levels
+- AI-powered via Gemini with `CRISIS_CONVERSATION_SYSTEM_PROMPT` (temperature 0.5)
+- Auto-detects risk from message content when context not provided
+- Always calm, 2-4 sentences, never lectures
+
+### Journal Reflector (`journal_reflector.py`):
+- Mentor-like reflections — NOT clinical reports
+- AI-powered via Gemini with `JOURNAL_REFLECTION_SYSTEM_PROMPT` (temperature 0.6)
+- Heuristic fallback: theme-specific reflections for struggle, craving, progress, isolation, exhaustion, fear
+- References specific words from the entry
+- Ends with one gentle suggestion
+
+---
+
+## ✅ Frontend — SCAFFOLDED, NEEDS FULL BUILD
+
+Next.js 16 project initialized in `frontend/` with TypeScript + Tailwind v4. **All pages and components still need to be built.**
+
+### Still needs to be built:
+
+#### Pages:
+1. **Landing Page** (`app/page.tsx`) — cinematic hero, waveform animation, CTAs
+2. **Dashboard** (`app/dashboard/page.tsx`) — risk overview, charts, mood heatmap
+3. **Crisis Chat** (`app/crisis/page.tsx`) — AI conversation flow
+4. **Voice Analysis** (`app/voice/page.tsx`) — upload + recording + results
+5. **Journal** (`app/journal/page.tsx`) — entry form + AI reflection display
+
+#### Dependencies to install:
 ```bash
-cd frontend
-npm install framer-motion recharts lucide-react clsx tailwind-merge
-npx shadcn@latest init  # Configure shadcn/ui
+cd frontend && npm install framer-motion recharts lucide-react clsx tailwind-merge
+npx shadcn@latest init
 ```
 
-#### 2️⃣ Build these 5 pages:
+#### Components to build:
+- Navbar, WaveformVisualizer, RiskMeter, EmotionRadar, StressTrendGraph
+- MoodHeatmap, CrisisAlertBanner, AIResponseCard, VoiceRecorderUI, LoadingStates
 
-**Landing Page (`app/page.tsx`)**
-- Cinematic AI healthcare hero section with animated emotional waveform background
-- Smooth Framer Motion transitions and startup-style branding
-- Emotionally persuasive messaging about addiction recovery AI
-- CTA buttons, AI demo preview section, recovery statistics
-- Futuristic dark healthcare aesthetic
-
-**Dashboard Page (`app/dashboard/page.tsx`)**
-- Relapse risk overview with dynamic risk meter
-- Emotional health summary cards
-- Stress trend graphs + mood heatmaps (Recharts)
-- AI-generated recommendations display
-- Emotional waveform visualizations
-- Crisis escalation banners
-- Recovery insights
-
-**Crisis Interaction Page (`app/crisis/page.tsx`)**
-- Emotionally intelligent AI conversation flow
-- Live emotional analysis indicators
-- Crisis severity UI with escalation prompts
-- Calming immersive layout
-- Believable AI interaction states (typing indicators, etc.)
-
-**Voice Analysis Page (`app/voice/page.tsx`)**
-- Audio upload UI (drag & drop + file picker)
-- Microphone recording support (MediaRecorder API)
-- Waveform visualization
-- Transcript display after analysis
-- Emotional scoring charts (radar/bar charts with Recharts)
-- Stress visualization meters
-- AI interpretation cards
-- Calls `POST /api/analyze-voice` on backend
-
-**Journal Submission Page (`app/journal/page.tsx`)**
-- Emotional journaling interface (textarea with mood tagging)
-- Sliders for stress_level, sleep_hours, craving_level
-- AI-generated reflections display after submission
-- Sentiment summaries and recovery tracking insights
-- Calls `POST /api/analyze-relapse` on backend
-
-#### 3️⃣ Build these shared components:
-```
-components/
-├── ui/                        # shadcn/ui base components
-├── shared/
-│   ├── Navbar.tsx             # Navigation between pages
-│   ├── WaveformVisualizer.tsx # Animated audio waveform (canvas/SVG)
-│   ├── RiskMeter.tsx          # Dynamic circular/gauge risk indicator
-│   ├── EmotionRadar.tsx       # Radar chart for emotion scores
-│   ├── StressTrendGraph.tsx   # Line chart for stress over time
-│   ├── MoodHeatmap.tsx        # Calendar/grid heatmap
-│   ├── CrisisAlertBanner.tsx  # Red pulsing alert for escalation
-│   ├── AIResponseCard.tsx     # Styled card for AI recommendations
-│   ├── VoiceRecorderUI.tsx    # Mic recording with visual feedback
-│   └── LoadingStates.tsx      # Animated skeleton/pulse loaders
-├── landing/                   # Landing page specific sections
-├── dashboard/                 # Dashboard widgets
-├── crisis/                    # Crisis interaction components
-├── voice/                     # Voice analysis components
-└── journal/                   # Journal page components
-```
-
-#### 4️⃣ Build API client:
-```
-lib/
-├── api.ts                     # Fetch wrapper for backend calls (http://localhost:8000)
-└── utils.ts                   # Utility functions (cn, formatters, etc.)
-
-hooks/
-├── useVoiceRecorder.ts        # MediaRecorder hook for mic recording
-└── useApi.ts                  # Custom hook for API calls with loading/error states
-```
-
----
-
-## 🎨 DESIGN REQUIREMENTS
-
-### Visual Identity:
-- **Theme:** Dark mode, futuristic healthcare AI
-- **Colors:** Deep navy/slate backgrounds, calming teal/cyan accents, warm amber for warnings, red for crisis
-- **Typography:** Inter or Outfit from Google Fonts
-- **Effects:** Glassmorphism cards, subtle gradients, glow effects, smooth transitions
-- **Animations:** Framer Motion for page transitions, micro-interactions, staggered reveals
-
-### Emotional Design Principles:
-- The UI should feel **calming** and **safe** — not clinical
-- AI responses should feel **warm and human**, not robotic
-- Crisis states should feel **urgent but not panic-inducing**
-- Data visualizations should feel **alive** with subtle animations
-- The overall experience should make judges think: "This AI genuinely understands emotional distress"
-
----
-
-## 🛡️ CRITICAL RULES
-
-### NEVER:
-- Break the API response schemas (they are immutable contracts)
-- Build realtime/websocket systems
-- Train custom ML models
-- Create overly complex infrastructure
-- Let the frontend crash on API errors
-- Provide clinical diagnosis claims in any AI text
-- Give harmful or triggering advice
-
-### ALWAYS:
-- Return valid JSON from all endpoints
-- Wrap all API calls in try/catch with graceful fallbacks
-- Use deterministic outputs
-- Keep the demo stable and reliable
-- Prioritize emotional impact and visual polish
-- Show loading states during API calls
-- Handle edge cases (empty responses, network errors)
+#### API client (`lib/api.ts`):
+- Must call both Layer 1 endpoints (`/analyze`, `/analyze-voice`) and Layer 2 endpoints (`/api/analyze-relapse`, `/api/crisis-chat`, `/api/journal-reflect`)
 
 ---
 
@@ -274,89 +203,71 @@ hooks/
 
 ### Backend:
 ```bash
-cd "Nasha Shield Ai"
-pip install -r backend/requirements.txt
-python -m uvicorn backend.main:app --reload
-# Runs on http://localhost:8000
-# API docs at http://localhost:8000/docs
+cd "Nasha Shield Ai/backend"
+pip install -r requirements.txt
+python -m uvicorn main:app --reload --port 8000
+# API docs: http://localhost:8000/docs
 ```
 
 ### Frontend:
 ```bash
 cd "Nasha Shield Ai/frontend"
-npm install
-npm run dev
+npm install && npm run dev
 # Runs on http://localhost:3000
 ```
 
-### Environment:
-Copy `.env.example` to `.env` at project root and fill in API keys. Backend works without keys (uses heuristic fallbacks).
+### Environment (.env in backend/):
+```
+GEMINI_API_KEY=your_key_here
+OPENAI_API_KEY=optional
+DEMO_MODE=true
+```
+
+---
+
+## 🛡️ CRITICAL RULES
+
+### NEVER:
+- Break API response schemas — they are immutable contracts
+- Let the frontend crash on API errors — always use fallbacks
+- Sound clinical, robotic, or shaming in AI responses
+- Build realtime/websocket systems or train custom ML models
+- Claim diagnostic certainty or give medical advice
+
+### ALWAYS:
+- Return valid JSON from analysis endpoints
+- Wrap all API calls in try/catch with graceful fallbacks
+- Use compassionate, grounded emotional tone in all AI outputs
+- Prioritize emotional impact and visual polish for demo
+- Detect and escalate high-risk situations calmly and responsibly
 
 ---
 
 ## 📋 PRIORITY ORDER FOR REMAINING WORK
 
-### PHASE 1 (Critical — build first):
-1. Install frontend dependencies (framer-motion, recharts, shadcn/ui, lucide-react)
-2. Create global layout with Navbar, dark theme, Google Font
-3. Build Landing Page (cinematic hero, waveform animation, CTAs)
-4. Build Journal Page (form → API call → display results)
-5. Build Dashboard Page (charts, risk meter, summary cards)
+### PHASE 1 (Critical):
+1. Install frontend deps (framer-motion, recharts, shadcn, lucide-react)
+2. Global layout with Navbar, dark theme, Google Font (Inter)
+3. Landing Page — cinematic hero with waveform animation
+4. Journal Page — form → `/api/analyze-relapse` + `/api/journal-reflect` → display
+5. Dashboard — charts, risk meter, summary cards
 
 ### PHASE 2 (Important):
-6. Build Voice Analysis Page (upload + recording + results display)
-7. Build Crisis Interaction Page (chat-style AI conversation)
-8. Add shared components (WaveformVisualizer, RiskMeter, etc.)
+6. Voice Analysis Page — upload → `/api/analyze-voice` → results
+7. Crisis Chat Page — conversation flow → `/api/crisis-chat`
+8. Shared components (RiskMeter, EmotionRadar, etc.)
 
 ### PHASE 3 (Polish):
-9. Advanced Framer Motion animations (page transitions, staggered lists)
-10. Enhanced chart animations
-11. Demo data seeding for impressive presentations
-12. Error boundaries and loading skeletons
-
-### IF RUNNING OUT OF TIME — CUT FIRST:
-- Microphone recording (keep file upload only)
-- Mood heatmap (keep simpler charts)
-- Advanced page transitions
-- Crisis page (keep other 4 pages polished)
+9. Framer Motion animations, page transitions
+10. Demo data seeding
+11. Error boundaries
 
 ### NEVER CUT:
-- Dashboard with risk visualization
-- Journal submission with AI analysis
+- Dashboard + risk visualization
+- Journal submission + AI reflection
 - Landing page visual impact
-- Voice upload with transcript display
-- Clean, stable API integration
 - Dark mode aesthetic
-
----
-
-## 🏆 DEMO FLOW (for hackathon presentation)
-
-1. **Open Landing Page** → cinematic first impression, waveform animation, "AI that understands recovery"
-2. **Navigate to Journal** → type a journal entry, set stress/craving sliders, submit → watch AI analyze emotions
-3. **Navigate to Dashboard** → show risk score, emotion charts, AI recommendations, trend graphs
-4. **Navigate to Voice** → upload a pre-recorded audio clip → see transcript + emotion scores + stress meter
-5. **Trigger Crisis** → show high-risk scenario → escalation banner appears with helpline numbers
-
-**Key judge impression:** "This is a futuristic AI healthcare platform capable of emotionally understanding addiction recovery struggles in real time."
-
----
-
-## 🔧 TECH STACK SUMMARY
-
-| Layer | Technology |
-|-------|-----------|
-| Frontend Framework | Next.js 16 (App Router) |
-| Styling | Tailwind CSS v4 |
-| UI Components | shadcn/ui |
-| Animations | Framer Motion |
-| Charts | Recharts |
-| Icons | Lucide React |
-| Backend | Python FastAPI |
-| Validation | Pydantic v2 |
-| AI Provider | Google Gemini API (gemini-1.5-flash) |
-| Transcription | OpenAI Whisper / Gemini |
-| Environment | python-dotenv |
+- Crisis helpline numbers in high-risk responses
 
 ---
 
@@ -365,159 +276,385 @@ Copy `.env.example` to `.env` at project root and fill in API keys. Backend work
 C:\Users\owais\Documents\Nasha Shield Ai\
 ```
 
-This is the complete context. The backend is finished and functional. The frontend needs to be built from the scaffolded Next.js project. Focus on making it visually stunning, emotionally powerful, and demo-ready.
-
 ---
 
-## CHRONOLOGICAL ENGINEERING NOTES - 2026-05-13 - BACKEND/AI SCOPE UPDATE
+## CONTEXT AUDIT - 2026-05-13
 
-### Scope Clarification
-- Current responsible role: backend and AI systems only.
-- Frontend is owned by another teammate/agent and must not be modified by this role.
-- Backend API contracts remain immutable. No route names, request fields, response fields, or enum strings were changed.
-- Any future backend/AI changes must preserve the existing frontend integration contract:
-  - `GET /health`
-  - `POST /api/analyze-relapse`
-  - `POST /api/analyze-voice`
+### Audit Result
+- `CONTEXT_PROMPT.md` was checked against the current repository state.
+- The file now describes a newer backend shape with two coexisting layers:
+  - Original flat NashaShield backend files in `backend/`.
+  - Modular VoiceAnchor routes/services/schemas in `backend/routes`, `backend/services`, and `backend/schemas`.
+- This dual-layer description matches the files currently present on disk.
+- The previously appended chronological backend test notes were not present in the current context file at audit time, likely because another update replaced or rewrote the file. This audit restores the important project-memory signal.
 
-### Phase 1 Context Analysis Summary
-- System architecture remains a FastAPI backend plus scaffolded Next.js frontend.
-- Backend is the source of truth for AI inference, fallback safety, validation, and crisis-risk outputs.
-- Relapse pipeline:
-  1. `routes/relapse.py` accepts `RelapseAnalysisRequest`.
-  2. `services/relapse_analyzer.py` tries Gemini first.
-  3. If Gemini fails or is unavailable, deterministic heuristic analysis returns a valid `RelapseAnalysisResponse`.
-  4. Endpoint never crashes the frontend; it returns fallback-compatible structured JSON.
-- Voice pipeline:
-  1. `routes/voice.py` accepts multipart audio upload.
-  2. `services/voice_processor.py` tries OpenAI Whisper first.
-  3. If Whisper fails, Gemini transcription is attempted.
-  4. If transcription is unavailable, deterministic fallback behavior is used.
-  5. Transcript emotion scoring maps text to sadness/anxiety/anger/fear/calmness and derives stress score plus risk level.
-- Shared schemas live in:
-  - `backend/schemas/relapse.py`
-  - `backend/schemas/voice.py`
-- AI prompts live in:
-  - `backend/prompts/templates.py`
+### Verified Files Present
+- `backend/main.py`
+- `backend/models.py`
+- `backend/risk_engine.py`
+- `backend/voice_engine.py`
+- `backend/empathy_service.py`
+- `backend/safety_filter.py`
+- `backend/alert_service.py`
+- `backend/demo_cases.py`
+- `backend/routes/crisis.py`
+- `backend/routes/journal.py`
+- `backend/routes/relapse.py`
+- `backend/routes/voice.py`
+- `backend/services/crisis_responder.py`
+- `backend/services/journal_reflector.py`
+- `backend/services/relapse_analyzer.py`
+- `backend/services/voice_processor.py`
+- `backend/prompts/templates.py`
 
-### Phase 2 Implementation Plan Chosen
-- Keep backend API compatibility unchanged.
-- Improve demo stability and deterministic AI behavior.
-- Harden AI parsing so Gemini output cannot break the response schema.
-- Add environment-configurable voice demo fallback for no-key demo environments.
-- Avoid frontend implementation work.
+### Verified Route Registration
+- `backend/main.py` registers modular routes conditionally:
+  - `crisis_router`
+  - `journal_router`
+  - `relapse_router`
+  - `voice_analysis_router`
+- `health_router` is intentionally not registered to avoid conflict with the flat backend `/health`.
+- The flat backend also defines multiple compatibility aliases, including:
+  - `/health`, `/api/health`, `/`
+  - `/analyze`, `/api/analyze-risk`, and related aliases
+  - `/analyze-voice`, `/api/analyze-voice`, and related aliases
+  - `/demo-cases`, `/api/demo`
+  - `/dashboard`, `/api/dashboard-stats`
 
-### Phase 3 Development Completed
-- Updated `backend/services/relapse_analyzer.py`:
-  - Added robust Gemini JSON extraction from plain JSON or markdown-wrapped JSON.
-  - Added AI payload normalization before constructing `RelapseAnalysisResponse`.
-  - Clamps `risk_score` to `0-100`.
-  - Forces `risk_level` to `low | medium | high`.
-  - Ensures `emotion_detected` is a list with stable fallback values.
-  - Ensures `summary` is non-empty and useful.
-  - Ensures `recommended_actions` contains enough actionable items, otherwise falls back to heuristic actions.
-- Updated `backend/services/voice_processor.py`:
-  - Removed random scoring from transcript emotion analysis.
-  - Voice emotion scoring is now deterministic for identical transcript input.
-  - Added addiction-recovery-specific anxiety keywords: `craving`, `urge`, `relapse`.
-  - Recalibrated voice stress scoring so recovery-risk language can produce a more demo-useful medium risk score.
-  - Added controlled demo transcript fallback when transcription APIs are unavailable and `DEMO_MODE=true`.
-- Updated `backend/config/settings.py`:
-  - Added `DEMO_MODE`.
-  - Added `DEMO_TRANSCRIPT`.
-- Updated `.env.example`:
-  - Documented `DEMO_MODE=false`.
-  - Documented `DEMO_TRANSCRIPT=`.
+### Important Integration Caveat
+- There is a potential route collision on `POST /api/analyze-voice`:
+  - The flat backend defines a JSON transcript-based `/api/analyze-voice`.
+  - The modular backend defines a multipart file-upload `/api/analyze-voice`.
+- Because `main.py` includes modular routers before the flat route decorators, FastAPI route matching order should be verified before frontend integration.
+- Safe integration assumption until tested:
+  - Frontend voice upload should use multipart `file`.
+  - Legacy transcript analysis may still be available through `/analyze-voice` aliases, but this must be tested explicitly.
 
-### Updated Environment Variables
-```env
-GEMINI_API_KEY=
-OPENAI_API_KEY=
-HOST=0.0.0.0
-PORT=8000
-DEBUG=true
-FRONTEND_URL=http://localhost:3000
-
-# Demo fallback controls
-DEMO_MODE=false
-DEMO_TRANSCRIPT=
-```
-
-### Shared API Contract Status
-- No API contract changes.
-- `RelapseAnalysisRequest` unchanged.
-- `RelapseAnalysisResponse` unchanged.
-- `VoiceAnalysisResponse` unchanged.
-- `EmotionScores` unchanged.
-- Existing frontend clients can continue calling the backend exactly as before.
-
-### Integration Validation Completed
-- In-memory syntax validation passed for all Python files in `backend/`.
-- `GET /health` returned:
-```json
-{ "status": "ok", "service": "voiceanchor-api", "version": "1.0.0" }
-```
-- `POST /api/analyze-relapse` returned HTTP 200 with valid immutable response schema.
-- `POST /api/analyze-voice` returned HTTP 200 with valid immutable response schema.
-- Determinism check passed: identical transcript input now returns identical emotion scores, stress score, and risk level.
-- Demo-mode check passed: with `DEMO_MODE=true` and `DEMO_TRANSCRIPT` configured, voice analysis returns the demo transcript plus deterministic emotion scoring even without transcription API keys.
-
-### Known Risks
-- Real audio transcription still depends on OpenAI or Gemini availability unless `DEMO_MODE=true`.
-- Voice emotion analysis is transcript-text heuristic, not acoustic/prosodic analysis.
-- Gemini can still return weak content, but normalization now prevents malformed schema output from reaching the frontend.
-- `DEMO_MODE=true` should be used only for demos or no-key environments because it substitutes a configured transcript when transcription APIs fail.
-
-### Fallback Strategy Update
-- Relapse fallback remains heuristic and always schema-valid.
-- Voice fallback now has two layers:
-  1. If `DEMO_MODE=true`, use `DEMO_TRANSCRIPT` and run deterministic emotion analysis.
-  2. If `DEMO_MODE=false`, return the existing safe fallback response with unavailable-transcription message.
-
-### Pending Backend/AI Tasks
-- Optional: add lightweight unit tests for relapse normalization and voice deterministic scoring.
-- Optional: add request-level logging IDs for easier demo debugging.
-- Optional: add a backend-only `/docs` demo checklist in README without touching frontend code.
-- Do not add new API routes unless the team agrees on shared contracts first.
-
----
-
-## CHRONOLOGICAL ENGINEERING NOTES - 2026-05-13 - BACKEND TEST RUN
-
-### Tests Executed
-- In-process FastAPI smoke tests using `fastapi.testclient.TestClient`.
-- Live Uvicorn server smoke test on `127.0.0.1:8000`.
-
-### In-Process Results
-- `GET /health` passed with:
-```json
-{ "status": "ok", "service": "voiceanchor-api", "version": "1.0.0" }
-```
-- `POST /api/analyze-relapse` passed with HTTP 200 and valid immutable response fields:
-  - `risk_level`
-  - `risk_score`
-  - `emotion_detected`
-  - `summary`
-  - `recommended_actions`
-  - `needs_escalation`
-- `POST /api/analyze-voice` passed with HTTP 200 and valid immutable response fields:
-  - `transcript`
-  - `stress_score`
-  - `emotion_scores`
-  - `voice_risk_level`
-  - `confidence`
-- Deterministic voice scoring check passed: identical transcript input returned identical emotion scores, stress score, and risk level.
-
-### Live Server Results
-- Started Uvicorn with:
+### Run Command Note
+- Current context says to run backend from `backend/`:
 ```bash
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+cd "Nasha Shield Ai/backend"
+python -m uvicorn main:app --reload --port 8000
 ```
-- `GET http://127.0.0.1:8000/health` passed.
-- `POST http://127.0.0.1:8000/api/analyze-relapse` passed with HTTP 200 and valid schema.
-- Server was stopped cleanly after smoke testing.
+- This is likely the safest command for the current dual-layer backend because `main.py` imports flat modules like `models`, `risk_engine`, and `voice_engine`.
+- If running from project root, verify before relying on:
+```bash
+python -m uvicorn backend.main:app --reload --port 8000
+```
 
-### Test Conclusion
-- Backend and AI contracts are currently stable for demo integration.
-- No schema changes were introduced during testing.
-- Remaining optional validation: live multipart voice upload against Uvicorn with a real audio file.
+### Encoding Note
+- PowerShell displayed mojibake for emoji and box-drawing characters in this file.
+- This may be terminal encoding rather than file corruption, but future edits should avoid unnecessary decorative Unicode and prefer simple ASCII headings for stable cross-tool readability.
+
+---
+
+## LIVE ROUTE TEST - 2026-05-13
+
+### Backend Launch Method Tested
+```bash
+cd "Nasha Shield Ai/backend"
+python -m uvicorn main:app --host 127.0.0.1 --port 8010
+```
+
+### Health Endpoint Runtime Result
+- `GET /health` returned HTTP 200:
+```json
+{
+  "success": true,
+  "status": "ok",
+  "message": "NashaShield AI backend is running"
+}
+```
+- Important: current live health response is the flat backend health shape, not the older modular-only `{ "status": "ok", "service": "voiceanchor-api", "version": "1.0.0" }` shape.
+
+### Voice Route Collision Result
+- `POST /api/analyze-voice` is currently owned by the modular multipart audio-upload route.
+- Multipart test with field name `file` returned HTTP 200 and modular voice schema:
+```json
+{
+  "transcript": "I feel anxious and overwhelmed, but I want help before this craving gets worse.",
+  "stress_score": 38.6,
+  "emotion_scores": {
+    "sadness": 0.08,
+    "anxiety": 0.89,
+    "anger": 0.08,
+    "fear": 0.08,
+    "calmness": 0.08
+  },
+  "voice_risk_level": "medium",
+  "confidence": 0.55
+}
+```
+- JSON transcript payload to `POST /api/analyze-voice` returned HTTP 422:
+```json
+{
+  "success": false,
+  "error": "Field required",
+  "details": [
+    {
+      "type": "missing",
+      "loc": ["body", "file"],
+      "msg": "Field required",
+      "input": null
+    }
+  ]
+}
+```
+
+### Legacy JSON Voice Endpoints
+- `POST /analyze-voice` accepts JSON transcript payload and returned HTTP 200 with `VoiceRiskResponse`.
+- `POST /api/analyse-voice` accepts JSON transcript payload and returned HTTP 200 with `VoiceRiskResponse`.
+- Tested JSON payload:
+```json
+{
+  "transcript": "I feel anxious and overwhelmed, but I am trying to stay sober.",
+  "voice_features": {
+    "speaking_rate": "fast",
+    "pause_count": 6,
+    "volume_level": "low",
+    "repeated_words": ["craving", "craving"]
+  }
+}
+```
+- Runtime response was `risk_level: "MEDIUM"`, `risk_score: 59`, `voice_score: 24`, with indicators:
+```json
+["Fast speech", "Frequent pauses", "Repeated words detected"]
+```
+
+### Integration Decision
+- Frontend audio upload must call:
+```http
+POST /api/analyze-voice
+Content-Type: multipart/form-data
+field: file
+```
+- Frontend or demo tools that already have a transcript and voice features should call:
+```http
+POST /analyze-voice
+Content-Type: application/json
+```
+or:
+```http
+POST /api/analyse-voice
+Content-Type: application/json
+```
+- Do not send JSON transcript payloads to `/api/analyze-voice`; it will fail with 422 because the multipart modular route is matched first.
+
+---
+
+## FRONTEND-BACKEND INTEGRATION UPDATE - 2026-05-13
+
+### Scope
+- User uploaded a Vite React frontend design under `frontend/src`.
+- Integration goal changed from backend-only to connecting the uploaded frontend design to the existing FastAPI backend.
+- The visual design was preserved. Work focused on API wiring, state handling, validation, and build stability.
+
+### Frontend Architecture Confirmed
+- Active frontend is Vite + React, not the older Next.js scaffold.
+- Active entry files:
+  - `frontend/src/main.tsx`
+  - `frontend/src/App.tsx`
+  - `frontend/src/index.css`
+- Active pages:
+  - `frontend/src/pages/LandingPage.tsx`
+  - `frontend/src/pages/DashboardPage.tsx`
+  - `frontend/src/pages/JournalPage.tsx`
+  - `frontend/src/pages/VoiceAnalysisPage.tsx`
+  - `frontend/src/pages/CrisisPage.tsx`
+  - `frontend/src/pages/RecoveryPage.tsx`
+- Active shared UI:
+  - `frontend/src/components/ui/Layout.tsx`
+  - `frontend/src/components/ui/CrisisAlertBanner.tsx`
+  - `frontend/src/components/dashboard/RiskMeter.tsx`
+  - `frontend/src/components/charts/StressTrendChart.tsx`
+  - `frontend/src/components/voice/EmotionalWaveform.tsx`
+  - `frontend/src/components/ai/AIOrbAnimation.tsx`
+
+### New API Client
+- Added `frontend/src/lib/api.ts`.
+- Default backend base URL:
+```ts
+http://localhost:8000
+```
+- Configurable with:
+```env
+VITE_API_BASE_URL="http://localhost:8000"
+```
+- Added this variable to `frontend/.env.example`.
+
+### API Client Contracts
+- `checkHealth()` calls:
+```http
+GET /health
+```
+- `analyzeRelapse()` calls:
+```http
+POST /api/analyze-relapse
+Content-Type: application/json
+```
+- `reflectJournal()` calls:
+```http
+POST /api/journal-reflect
+Content-Type: application/json
+```
+- `crisisChat()` calls:
+```http
+POST /api/crisis-chat
+Content-Type: application/json
+```
+- `analyzeVoice()` calls:
+```http
+POST /api/analyze-voice
+Content-Type: multipart/form-data
+field: file
+```
+- `getDashboardStats()` calls:
+```http
+GET /api/dashboard-stats
+```
+
+### Page Integrations Completed
+- `JournalPage.tsx`
+  - Added editable journal state.
+  - Added stress, sleep, and craving sliders.
+  - Calls `/api/analyze-relapse`.
+  - Calls `/api/journal-reflect` after relapse analysis succeeds.
+  - Displays risk level, risk score, detected emotions, recommendations, summary, and reflection.
+  - Stores latest relapse result in:
+```js
+localStorage["voiceanchor:lastRelapseAnalysis"]
+```
+- `VoiceAnalysisPage.tsx`
+  - Added file picker for audio uploads.
+  - Sends multipart `file` to `/api/analyze-voice`.
+  - Keeps a tiny generated demo WAV fallback for backend demo mode when no file is selected.
+  - Displays backend transcript, stress score, voice risk level, dominant emotion, and emotion scores.
+  - Stores latest voice result in:
+```js
+localStorage["voiceanchor:lastVoiceAnalysis"]
+```
+- `CrisisPage.tsx`
+  - Connected chat input and simulated mic transcript to `/api/crisis-chat`.
+  - Displays live AI/user messages.
+  - Updates page pulse state based on backend risk level and escalation flag.
+  - Stores latest crisis response in:
+```js
+localStorage["voiceanchor:lastCrisisResponse"]
+```
+- `DashboardPage.tsx`
+  - Checks backend health.
+  - Pulls `/api/dashboard-stats`.
+  - Reads latest Journal and Voice analysis from local storage.
+  - Displays backend online/offline state.
+  - Uses live analysis values in the risk meter, recent reflection panel, and AI insight card.
+
+### Build and Type Fixes
+- Added `frontend/src/vite-env.d.ts` for Vite `import.meta.env` typing.
+- Updated `frontend/tsconfig.json`:
+  - Includes active Vite frontend files.
+  - Excludes stale Next.js scaffold files from Vite typechecking.
+- Fixed missing icon imports in `frontend/src/pages/RecoveryPage.tsx`.
+- Updated `frontend/postcss.config.mjs`:
+  - Removed stale `@tailwindcss/postcss` plugin reference.
+  - Vite already uses `@tailwindcss/vite`.
+- Updated `frontend/server.ts`:
+  - Uses `PORT` env var, defaulting to `3000`.
+  - Detects bundled `dist/server.cjs` and serves static build output instead of starting Vite middleware in production bundle mode.
+
+### Validation Results
+- TypeScript validation passed:
+```bash
+cd frontend
+npm run lint
+```
+- Production build passed:
+```bash
+cd frontend
+npm run build
+```
+- Build warning:
+  - Main JS chunk is larger than 500 kB after minification.
+  - This is acceptable for hackathon/demo stability; code splitting can be future polish.
+
+### Live Smoke Test Notes
+- Backend live health and journal endpoint were already validated in earlier route tests.
+- Frontend build succeeded, but live frontend serving on `localhost:3000` could not be fully smoke-tested because port `3000` was already occupied.
+- Temporary port probes also encountered occupied-port leftovers from interrupted server tests.
+- Important operational note:
+  - Before final demo, make sure no stale Node server is occupying port `3000`.
+  - Then run:
+```bash
+cd "Nasha Shield Ai/frontend"
+npm run build
+npm start
+```
+or for development:
+```bash
+cd "Nasha Shield Ai/frontend"
+npm run dev
+```
+- Backend should run separately:
+```bash
+cd "Nasha Shield Ai/backend"
+python -m uvicorn main:app --reload --port 8000
+```
+
+### Integration Risks
+- `POST /api/analyze-voice` must remain multipart upload. Do not change the frontend to send JSON to that path.
+- The dashboard currently uses localStorage to share latest page-level analysis results. This is intentionally low-risk for hackathon speed and avoids inventing new backend persistence.
+- The uploaded design still contains some cinematic/demo claims in UI copy. Backend responses are safer and more grounded; future polish should align copy with non-clinical language rules.
+- Existing stale Next.js files remain in `frontend/app` but are excluded from Vite typechecking. Do not treat them as the active frontend unless the project explicitly migrates again.
+
+### Completed Files From This Integration Pass
+- `frontend/src/lib/api.ts`
+- `frontend/src/vite-env.d.ts`
+- `frontend/src/pages/JournalPage.tsx`
+- `frontend/src/pages/VoiceAnalysisPage.tsx`
+- `frontend/src/pages/CrisisPage.tsx`
+- `frontend/src/pages/DashboardPage.tsx`
+- `frontend/src/pages/RecoveryPage.tsx`
+- `frontend/tsconfig.json`
+- `frontend/postcss.config.mjs`
+- `frontend/server.ts`
+- `frontend/.env.example`
+
+---
+
+## NON-DEMO OUTPUT CONFIGURATION UPDATE - 2026-05-13
+
+### What Changed
+- Added local backend environment file:
+```text
+backend/.env
+```
+- Added local frontend environment file:
+```text
+frontend/.env
+```
+- Set backend demo mode off:
+```env
+DEMO_MODE=false
+```
+- Set frontend API base URL:
+```env
+VITE_API_BASE_URL=http://localhost:8000
+```
+- Updated `frontend/src/pages/VoiceAnalysisPage.tsx` so it no longer sends a generated demo WAV file when no audio is selected.
+- Voice analysis now requires the user to upload a real audio file before calling `/api/analyze-voice`.
+
+### Required For Full AI Outputs
+- Paste real provider keys into `backend/.env`:
+```env
+GEMINI_API_KEY=your_real_gemini_key
+OPENAI_API_KEY=your_real_openai_key
+```
+- `GEMINI_API_KEY` enables full Gemini-powered journal, crisis, reflection, and deeper voice emotion analysis.
+- `OPENAI_API_KEY` enables real Whisper transcription for uploaded voice audio.
+- Without these keys, backend still returns safe deterministic fallbacks, but output will not feel fully AI-powered.
+
+### Validation
+- Frontend TypeScript validation passed after the change:
+```bash
+cd frontend
+npm run lint
+```

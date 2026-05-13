@@ -1,8 +1,15 @@
+import sys
+import os
+import logging
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from collections import Counter
+
+# Add project root to path for modular backend imports
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from models import (
     RiskRequest,
@@ -17,6 +24,18 @@ from empathy_service import generate_empathetic_response
 from safety_filter import apply_safe_language_filter
 from alert_service import send_crisis_sms
 from demo_cases import DEMO_CASES
+
+# VoiceAnchor modular routes (emotional intelligence layer)
+try:
+    from backend.routes.crisis import router as crisis_router
+    from backend.routes.journal import router as journal_router
+    from backend.routes.relapse import router as relapse_router
+    from backend.routes.voice import router as voice_analysis_router
+    from backend.routes.health import router as health_router
+    VOICEANCHOR_ROUTES_AVAILABLE = True
+except ImportError as e:
+    logging.warning(f"VoiceAnchor modular routes not available: {e}")
+    VOICEANCHOR_ROUTES_AVAILABLE = False
 
 # ---------------------------------------------------------------------------
 # App setup
@@ -42,6 +61,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Register VoiceAnchor modular routes
+if VOICEANCHOR_ROUTES_AVAILABLE:
+    app.include_router(crisis_router)
+    app.include_router(journal_router)
+    app.include_router(relapse_router)
+    app.include_router(voice_analysis_router)
+    # Note: health_router not included to avoid conflict with existing /health endpoint
+    logging.info("✅ VoiceAnchor emotional intelligence routes registered")
 
 # In-memory summary storage (no personal data)
 analyzed_cases: list[dict] = []

@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #5F6F52;
+  --color-primary-hover: #7C9070;
+  --color-secondary: #A9B388;
+  --color-accent-sage: #BFCBA8;
+  --color-accent-olive: #DDE5D0;
+  --color-accent-amber: #E2996D; /* Warmer amber */
+  --color-accent-red: #C06C84; /* Softer red */
+  
+  --color-background-base: #E8EDDF;
+  --color-background-alt: #F5F5F0;
+  --color-background-glass: rgba(255, 255, 255, 0.55);
+  
+  --color-text-primary: #2C3639;
+  --color-text-secondary: #5C675D;
+  --color-text-muted: #7A8471;
+
+  --font-sans: "Inter", "Satoshi", "Geist", "SF Pro Text", -apple-system, system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-background-base text-text-primary antialiased overflow-x-hidden;
+    background-image: 
+      radial-gradient(circle at 50% -20%, rgba(169, 179, 136, 0.15), transparent 60%),
+      radial-gradient(circle at 100% 100%, rgba(124, 144, 112, 0.05), transparent 40%);
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    @apply tracking-tight font-semibold text-text-primary;
+  }
+}
+
+@layer components {
+  .glass-card {
+    @apply bg-background-glass backdrop-blur-xl border border-[rgba(95,111,82,0.08)] rounded-2xl shadow-[0_10px_40px_rgba(95,111,82,0.08)];
+  }
+  
+  .glass-button {
+    @apply px-6 py-3 rounded-xl transition-all duration-500 font-medium border border-[rgba(95,111,82,0.1)] backdrop-blur-md;
+  }
+
+  .primary-button {
+    @apply bg-primary text-white hover:bg-primary-hover shadow-[0_4px_14px_rgba(95,111,82,0.2)] hover:shadow-[0_6px_20px_rgba(95,111,82,0.23)] rounded-xl transition-all duration-500;
+  }
+
+  .glow-warm {
+    box-shadow: 0 0 30px rgba(169, 179, 136, 0.2);
+  }
+
+  /* Custom audio-reactive waveform styles */
+  .waveform-bar {
+    @apply bg-secondary rounded-full;
+    transition: height 0.1s ease;
+  }
+}
+
+/* Animations */
+@keyframes breathing {
+  0%, 100% { transform: scale(1); opacity: 0.8; }
+  50% { transform: scale(1.05); opacity: 1; }
+}
+
+.animate-breathing {
+  animation: breathing 8s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-12px); }
+}
+
+.animate-float-soft {
+  animation: float 10s ease-in-out infinite;
+}
+
+@keyframes pulse-slow {
+  0%, 100% { opacity: 0.3; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.1); }
+}
+
+.animate-pulse-slow {
+  animation: pulse-slow 12s ease-in-out infinite;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  @apply bg-transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-primary/10 rounded-full hover:bg-primary/20 transition-colors;
+}
+

@@ -1,0 +1,13 @@
+{
+  "name": "Nasha Shield Ai",
+  "description": "Emotionally intelligent Ai voice companion for relapse prevention and emotional resilience, using neural biomarkers for support.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "Emotional Intelligence",
+    "Voice Analysis",
+    "Crisis Support",
+    "Real-time Risk Tracking"
+  ]
+}

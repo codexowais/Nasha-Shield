@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
   Send, 
@@ -22,8 +22,40 @@ import { EmotionalWaveform } from "@/src/components/voice/EmotionalWaveform";
 import { cn } from "@/src/lib/utils";
 import { crisisChat, type RiskLevel } from "@/src/lib/api";
 
+type SpeechRecognitionResultLike = {
+  isFinal: boolean;
+  [index: number]: { transcript: string };
+};
+
+type SpeechRecognitionEventLike = Event & {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+};
+
+type SpeechRecognitionLike = EventTarget & {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: Event & { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+declare global {
+  interface Window {
+    SpeechRecognition?: new () => SpeechRecognitionLike;
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+  }
+}
+
 const initialMessages = [
-  { id: 1, role: "ai", content: "Hey Alex, I'm here. I noticed your voice is sounding a bit strained. Let's take a slow breath together. Would you like to talk about what's on your mind?" },
+  { id: 1, role: "ai", content: "Hey, I'm here. You can start with one sentence, or just tell me what this moment feels like." },
 ];
 
 type Message = {
@@ -40,11 +72,21 @@ export function CrisisPage() {
   const [input, setInput] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState("");
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const finalTranscriptRef = useRef("");
+  const interimTranscriptRef = useRef("");
 
   const steps = [
     { title: "Breathe with Me", text: "Inhale for 4 seconds, hold for 4, exhale for 8. Focus on the core of your breath.", icon: Wind },
     { title: "Physiological Sigh", text: "Two quick inhales, one long exhale to reset the nervous system biologically.", icon: Heart },
     { title: "Safe Space Anchor", text: "Describe 3 things you can see and 3 things you can hear right now. Speak them aloud.", icon: Shield },
+  ];
+
+  const helplines = [
+    { label: "Helpline", number: "18008914416" },
+    { label: "iCall", number: "9152987821" },
+    { label: "Vandrevala", number: "18602662345", display: "1860-2662-345" },
   ];
 
   const sendCrisisMessage = async (message: string) => {
@@ -55,15 +97,26 @@ export function CrisisPage() {
     setInput("");
     setError("");
     setIsSending(true);
+    const history = messages.slice(-8).map((item) => `${item.role === "ai" ? "Assistant" : "User"}: ${item.content}`);
     try {
       const response = await crisisChat({
         message: trimmed,
-        risk_level: pulseState === "crisis" ? "high" : pulseState === "elevated" ? "medium" : "low",
-        stress_level: pulseState === "crisis" ? 9 : pulseState === "elevated" ? 7 : 3,
+        conversation_history: history,
       });
-      setMessages(prev => [...prev, { id: Date.now() + 1, role: "ai", content: response.response }]);
+      const aiText = response.response.trim();
+      if (aiText) {
+        setMessages(prev => [...prev, { id: Date.now() + 1, role: "ai", content: aiText }]);
+      }
       setPulseState(response.needs_escalation || response.risk_level === "high" ? "crisis" : response.risk_level === "medium" ? "elevated" : "stable");
       localStorage.setItem("voiceanchor:lastCrisisResponse", JSON.stringify(response));
+      localStorage.setItem("voiceanchor:lastCrisisMessage", JSON.stringify({
+        message: trimmed,
+        response: aiText,
+        risk_level: response.risk_level,
+        emotions: response.emotions,
+        needs_escalation: response.needs_escalation,
+        created_at: new Date().toISOString(),
+      }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to reach crisis support backend.");
       setMessages(prev => [...prev, {
@@ -76,15 +129,104 @@ export function CrisisPage() {
     }
   };
 
-  const handleToggleMic = () => {
-    setIsListening(!isListening);
-    if (!isListening) {
-      setTimeout(() => {
-        setIsListening(false);
-        void sendCrisisMessage("I'm feeling very overwhelmed. I just need to feel safe.");
-      }, 3000);
+  const stopVoiceInput = (sendTranscript = true) => {
+    const recognition = recognitionRef.current;
+    const transcript = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim();
+
+    if (recognition) {
+      recognition.onend = null;
+      try {
+        recognition.stop();
+      } catch {
+        recognition.abort();
+      }
+      recognitionRef.current = null;
+    }
+
+    setIsListening(false);
+    setVoiceStatus("");
+
+    if (sendTranscript && transcript) {
+      localStorage.setItem("voiceanchor:lastCrisisTranscript", JSON.stringify({
+        transcript,
+        created_at: new Date().toISOString(),
+      }));
+      setInput("");
+      void sendCrisisMessage(transcript);
     }
   };
+
+  const startVoiceInput = () => {
+    const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      setError("Live voice transcription is not supported in this browser. Try Chrome or Edge, or type your message.");
+      return;
+    }
+
+    setError("");
+    setVoiceStatus("Listening...");
+    finalTranscriptRef.current = "";
+    interimTranscriptRef.current = "";
+    setInput("");
+
+    const recognition = new SpeechRecognitionCtor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-IN";
+
+    recognition.onresult = (event) => {
+      let interim = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        const text = result[0]?.transcript || "";
+        if (result.isFinal) {
+          finalTranscriptRef.current = `${finalTranscriptRef.current} ${text}`.trim();
+        } else {
+          interim += text;
+        }
+      }
+
+      interimTranscriptRef.current = interim.trim();
+      const transcript = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim();
+      setInput(transcript);
+      setVoiceStatus(transcript ? "Transcribing..." : "Listening...");
+    };
+
+    recognition.onerror = () => {
+      setError("Voice transcription stopped. Check microphone permission, then try again.");
+      setVoiceStatus("");
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setVoiceStatus((status) => status === "Transcribing..." ? "Tap the mic again if you want to continue." : "");
+    };
+
+    try {
+      recognition.start();
+      recognitionRef.current = recognition;
+      setIsListening(true);
+    } catch {
+      setVoiceStatus("");
+      setIsListening(false);
+      setError("Could not start voice transcription. Check microphone permission and try again.");
+    }
+  };
+
+  const handleToggleMic = () => {
+    if (isListening) {
+      stopVoiceInput(true);
+    } else {
+      startVoiceInput();
+    }
+  };
+
+  useEffect(() => {
+    return () => stopVoiceInput(false);
+  }, []);
 
   return (
     <div className="space-y-12 pb-16 selection:bg-accent-red/10">
@@ -169,6 +311,11 @@ export function CrisisPage() {
                   </button>
                </div>
             </div>
+            {voiceStatus && (
+              <p className="mt-5 max-w-xl text-xs font-black uppercase tracking-[0.2em] text-primary">
+                {voiceStatus}
+              </p>
+            )}
             {error && (
               <p className="mt-6 max-w-xl text-xs font-bold text-accent-red bg-accent-red/5 border border-accent-red/10 rounded-2xl px-5 py-4">
                 {error}
@@ -275,12 +422,21 @@ export function CrisisPage() {
                   "Significant autonomic arousal detected. Cortisol spike likely. Maintaining calming resonance output."
                 </p>
 
-                <button 
-                  className="w-full bg-accent-red hover:bg-accent-red/90 text-white px-6 py-6 rounded-[2rem] text-[10px] font-black uppercase tracking-[0.2em] shadow-2xl shadow-accent-red/30 flex items-center justify-center gap-3 transition-all hover:-translate-y-1 active:translate-y-0"
-                >
-                  <Phone className="w-5 h-5 fill-white" />
-                  Request Assistance
-                </button>
+                <div className="space-y-3">
+                  {helplines.map((helpline) => (
+                    <a
+                      key={helpline.number}
+                      href={`tel:${helpline.number}`}
+                      className="w-full bg-accent-red hover:bg-accent-red/90 text-white px-6 py-5 rounded-[2rem] text-[10px] font-black uppercase tracking-[0.2em] shadow-2xl shadow-accent-red/30 flex items-center justify-between gap-3 transition-all hover:-translate-y-1 active:translate-y-0"
+                    >
+                      <span className="flex items-center gap-3">
+                        <Phone className="w-5 h-5 fill-white" />
+                        {helpline.label}
+                      </span>
+                      <span>{helpline.display || helpline.number}</span>
+                    </a>
+                  ))}
+                </div>
             </div>
           </div>
 

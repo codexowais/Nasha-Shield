@@ -18,6 +18,51 @@ export interface RelapseAnalysisResponse {
   needs_escalation: boolean;
 }
 
+export interface TextRiskAnalysisResponse {
+  success: boolean;
+  input: string;
+  risk_level: string;
+  risk_score: number;
+  score: number;
+  confidence: number;
+  detected_triggers: string[];
+  summary: string;
+  explanation: string;
+  recommendation: string;
+  recommendations: string[];
+  empathetic_response: string;
+  emergency: boolean;
+  source: string;
+  sms_sent: boolean;
+  sms_status: string;
+}
+
+export interface VulnerabilityExplainRequest {
+  component: string;
+  version: string;
+  cve_id: string;
+  severity: string;
+  cvss_score: number;
+  description: string;
+  recommended_action: string;
+}
+
+export interface AIExplanation {
+  summary: string;
+  risk_level: string;
+  why_it_matters: string;
+  possible_impact: string;
+  recommended_fix: string;
+  simple_explanation: string;
+}
+
+export interface VulnerabilityExplainResponse {
+  success: boolean;
+  ai_provider: string;
+  model: string;
+  explanation: AIExplanation;
+}
+
 export interface JournalReflectionResponse {
   reflection: string;
 }
@@ -88,23 +133,85 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+function summarizeRequestBody(body: unknown) {
+  if (!body || typeof body !== "object") return body;
+  return Object.fromEntries(
+    Object.entries(body as Record<string, unknown>).map(([key, value]) => [
+      key,
+      typeof value === "string" ? `${value.length} chars` : value,
+    ])
+  );
+}
 
-  return parseJsonResponse<T>(response);
+function logApiRequest(method: string, path: string, body?: unknown) {
+  console.log(`[VoiceAnchor API] -> ${method} ${path}`, summarizeRequestBody(body));
+}
+
+function logApiResponse(path: string, payload: unknown) {
+  console.log(`[VoiceAnchor API] <- ${path}`, payload);
+}
+
+function logApiError(path: string, error: unknown) {
+  console.error(`[VoiceAnchor API] !! ${path}`, error);
+}
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  logApiRequest("POST", path, body);
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    const payload = await parseJsonResponse<T>(response);
+    logApiResponse(path, payload);
+    return payload;
+  } catch (error) {
+    logApiError(path, error);
+    throw error;
+  }
 }
 
 export async function checkHealth(): Promise<HealthResponse> {
-  const response = await fetch(`${API_BASE_URL}/health`);
-  return parseJsonResponse<HealthResponse>(response);
+  const path = "/health";
+  logApiRequest("GET", path);
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`);
+    const payload = await parseJsonResponse<HealthResponse>(response);
+    logApiResponse(path, payload);
+    return payload;
+  } catch (error) {
+    logApiError(path, error);
+    throw error;
+  }
 }
 
 export async function analyzeRelapse(request: RelapseAnalysisRequest): Promise<RelapseAnalysisResponse> {
   return postJson<RelapseAnalysisResponse>("/api/analyze-relapse", request);
+}
+
+export async function analyzeRiskText(text: string): Promise<TextRiskAnalysisResponse> {
+  const payload = await postJson<TextRiskAnalysisResponse>("/api/analyze-risk", { text });
+  console.log("[VoiceAnchor HF] classifier source", {
+    source: payload.source,
+    confidence: payload.confidence,
+    risk_level: payload.risk_level,
+    risk_score: payload.risk_score,
+    detected_triggers: payload.detected_triggers,
+  });
+  return payload;
+}
+
+export async function explainVulnerability(request: VulnerabilityExplainRequest): Promise<VulnerabilityExplainResponse> {
+  const payload = await postJson<VulnerabilityExplainResponse>("/ai/explain", request);
+  console.log("[VoiceAnchor HF Router] explanation generated", {
+    provider: payload.ai_provider,
+    model: payload.model,
+    summary: payload.explanation.summary,
+    risk_level: payload.explanation.risk_level,
+  });
+  return payload;
 }
 
 export async function reflectJournal(journalText: string, riskLevel: RiskLevel): Promise<JournalReflectionResponse> {
@@ -119,27 +226,77 @@ export async function crisisChat(params: {
   risk_level?: RiskLevel;
   emotions?: string[];
   stress_level?: number;
+  conversation_history?: string[];
 }): Promise<CrisisChatResponse> {
   return postJson<CrisisChatResponse>("/api/crisis-chat", params);
 }
 
-export async function analyzeVoice(file: File): Promise<VoiceAnalysisResponse> {
+export async function analyzeVoice(file?: File | null, transcript?: string): Promise<VoiceAnalysisResponse> {
   const formData = new FormData();
-  formData.append("file", file);
+  if (file) {
+    formData.append("file", file);
+  }
+  if (transcript?.trim()) {
+    formData.append("transcript", transcript.trim());
+  }
 
-  const response = await fetch(`${API_BASE_URL}/api/analyze-voice`, {
-    method: "POST",
-    body: formData,
+  const path = "/api/analyze-voice";
+  logApiRequest("POST", path, {
+    file: file ? `${file.name || "recording"} (${file.size} bytes)` : null,
+    transcript: transcript?.trim() ? `${transcript.trim().length} chars` : null,
   });
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method: "POST",
+      body: formData,
+    });
 
-  return parseJsonResponse<VoiceAnalysisResponse>(response);
+    const payload = await parseJsonResponse<VoiceAnalysisResponse>(response);
+    logApiResponse(path, payload);
+    return payload;
+  } catch (error) {
+    logApiError(path, error);
+    throw error;
+  }
 }
 
 export async function getDashboardStats(): Promise<DashboardStats> {
-  const response = await fetch(`${API_BASE_URL}/api/dashboard-stats`);
-  return parseJsonResponse<DashboardStats>(response);
+  const path = "/api/dashboard-stats";
+  logApiRequest("GET", path);
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`);
+    const payload = await parseJsonResponse<DashboardStats>(response);
+    logApiResponse(path, payload);
+    return payload;
+  } catch (error) {
+    logApiError(path, error);
+    throw error;
+  }
 }
 
 export function getApiBaseUrl() {
   return API_BASE_URL;
+}
+
+declare global {
+  interface Window {
+    voiceAnchorApi?: {
+      analyzeRiskText: typeof analyzeRiskText;
+      explainVulnerability: typeof explainVulnerability;
+      getApiBaseUrl: typeof getApiBaseUrl;
+    };
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.voiceAnchorApi = {
+    analyzeRiskText,
+    explainVulnerability,
+    getApiBaseUrl,
+  };
+  console.log("[VoiceAnchor API] browser helpers ready", {
+    baseUrl: API_BASE_URL,
+    testRisk: "await voiceAnchorApi.analyzeRiskText('I feel cravings tonight')",
+    testRouter: "await voiceAnchorApi.explainVulnerability({ component: 'OpenSSL', version: '1.0.1', cve_id: 'CVE-2014-0160', severity: 'HIGH', cvss_score: 7.5, description: 'OpenSSL Heartbeat extension allows remote attackers to obtain sensitive information from process memory.', recommended_action: 'Upgrade OpenSSL to a patched version.' })",
+  });
 }

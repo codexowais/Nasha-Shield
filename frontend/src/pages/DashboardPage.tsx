@@ -20,6 +20,27 @@ import { StressTrendChart } from "@/src/components/charts/StressTrendChart";
 import { cn } from "@/src/lib/utils";
 import { Link } from "react-router-dom";
 import { checkHealth, getDashboardStats, type DashboardStats, type RelapseAnalysisResponse, type VoiceAnalysisResponse } from "@/src/lib/api";
+import { useAuth } from "@/src/lib/auth";
+
+type StoredCrisisMessage = {
+  message: string;
+  response: string;
+  risk_level: "low" | "medium" | "high";
+  emotions: string[];
+  needs_escalation: boolean;
+  created_at: string;
+};
+
+type StoredJournalReflection = {
+  reflection: string;
+  risk_level: "low" | "medium" | "high";
+  created_at: string;
+};
+
+function hasUsableTranscript(voice: VoiceAnalysisResponse | null) {
+  if (!voice?.transcript) return false;
+  return !voice.transcript.toLowerCase().includes("transcription unavailable");
+}
 
 const stats = [
   { label: "Stability Score", value: "88%", delta: "+4%", icon: ShieldCheck, color: "text-primary", bg: "bg-primary/10" },
@@ -29,10 +50,13 @@ const stats = [
 ];
 
 export function DashboardPage() {
+  const { user } = useAuth();
   const [apiStatus, setApiStatus] = useState<"checking" | "online" | "offline">("checking");
   const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
   const [latestRelapse, setLatestRelapse] = useState<RelapseAnalysisResponse | null>(null);
   const [latestVoice, setLatestVoice] = useState<VoiceAnalysisResponse | null>(null);
+  const [latestCrisis, setLatestCrisis] = useState<StoredCrisisMessage | null>(null);
+  const [latestReflection, setLatestReflection] = useState<StoredJournalReflection | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -52,8 +76,19 @@ export function DashboardPage() {
       try {
         const relapse = localStorage.getItem("voiceanchor:lastRelapseAnalysis");
         const voice = localStorage.getItem("voiceanchor:lastVoiceAnalysis");
+        const crisis = localStorage.getItem("voiceanchor:lastCrisisMessage");
+        const reflection = localStorage.getItem("voiceanchor:lastJournalReflection");
         if (isMounted && relapse) setLatestRelapse(JSON.parse(relapse));
-        if (isMounted && voice) setLatestVoice(JSON.parse(voice));
+        if (isMounted && voice) {
+          const parsedVoice = JSON.parse(voice) as VoiceAnalysisResponse;
+          if (hasUsableTranscript(parsedVoice)) {
+            setLatestVoice(parsedVoice);
+          } else {
+            localStorage.removeItem("voiceanchor:lastVoiceAnalysis");
+          }
+        }
+        if (isMounted && crisis) setLatestCrisis(JSON.parse(crisis));
+        if (isMounted && reflection) setLatestReflection(JSON.parse(reflection));
       } catch {
         // Local demo state is optional.
       }
@@ -83,7 +118,7 @@ export function DashboardPage() {
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-4">
         <div>
           <h1 className="text-3xl font-black text-[#2C3639] tracking-tight text-[clamp(1.5rem,4vw,2.25rem)]">Recovery Dashboard</h1>
-          <p className="text-text-secondary mt-1 font-medium">Welcome back, Alex. Your journey is uniquely yours.</p>
+          <p className="text-text-secondary mt-1 font-medium">Welcome back, {user?.name?.split(" ")[0] || "there"}. Your path is uniquely yours.</p>
         </div>
         <div className="flex gap-3 flex-wrap">
           <div className={cn(
@@ -192,11 +227,12 @@ export function DashboardPage() {
                   {[
                   {
                     time: "Live",
-                    label: latestRelapse?.summary || "Submit a journal entry to sync live relapse analysis.",
+                    label: latestReflection?.reflection || latestRelapse?.summary || "Submit a journal entry to sync live relapse analysis.",
                     status: latestRelapse?.risk_level || "Ready",
                     color: latestRelapse?.risk_level === "high" ? "bg-accent-red" : latestRelapse?.risk_level === "medium" ? "bg-accent-amber" : "bg-primary"
                   },
-                  { time: "Voice", label: latestVoice?.transcript || "Run a voice scan to sync transcript insights.", status: latestVoice?.voice_risk_level || "Ready", color: latestVoice?.voice_risk_level === "high" ? "bg-accent-red" : latestVoice?.voice_risk_level === "medium" ? "bg-accent-amber" : "bg-primary" },
+                  { time: "Voice", label: hasUsableTranscript(latestVoice) ? latestVoice?.transcript : "Run Live Capture or upload audio with transcription keys configured.", status: latestVoice?.voice_risk_level || "Ready", color: latestVoice?.voice_risk_level === "high" ? "bg-accent-red" : latestVoice?.voice_risk_level === "medium" ? "bg-accent-amber" : "bg-primary" },
+                  { time: "Crisis", label: latestCrisis?.message || "Use the crisis mic to sync a voice-to-text support check-in.", status: latestCrisis?.risk_level || "Ready", color: latestCrisis?.risk_level === "high" ? "bg-accent-red" : latestCrisis?.risk_level === "medium" ? "bg-accent-amber" : "bg-primary" },
                   { time: "Backend", label: dashboardStats ? `${dashboardStats.total_analyses} aggregate analyses recorded server-side.` : "Dashboard stats will appear when the backend is online.", status: apiStatus, color: apiStatus === "online" ? "bg-primary" : "bg-accent-red" },
                 ].map((s, idx) => (
                   <div key={idx} className="p-4 rounded-2xl hover:bg-white/40 transition-all cursor-pointer border border-transparent hover:border-white/20 group bg-white/20">
@@ -221,12 +257,12 @@ export function DashboardPage() {
                </div>
                <h4 className="font-black text-[12px] uppercase tracking-[0.2em] mb-8 text-white/80">AI Insight of the Day</h4>
                <p className="text-lg font-medium leading-relaxed mb-10 italic">
-                 "{latestRelapse?.summary || latestVoice?.transcript || "Your live backend connection is ready. Use Journal or Voice Scan to bring real AI signals into this dashboard."}"
+                 "{latestReflection?.reflection || latestRelapse?.summary || latestCrisis?.response || (hasUsableTranscript(latestVoice) ? latestVoice?.transcript : "") || "Your live backend connection is ready. Use Journal, Crisis, or Voice Scan to bring real AI signals into this dashboard."}"
                </p>
                <div className="mt-auto">
-                 <button className="w-full py-4 rounded-xl bg-white text-primary font-black text-[10px] uppercase tracking-[0.2em] shadow-lg hover:-translate-y-1 transition-all">
+                 <Link to="/crisis" className="block text-center w-full py-4 rounded-xl bg-white text-primary font-black text-[10px] uppercase tracking-[0.2em] shadow-lg hover:-translate-y-1 transition-all">
                    Talk to AI Specialist
-                 </button>
+                 </Link>
                </div>
             </div>
           </div>

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { 
   Upload, 
@@ -16,7 +16,178 @@ import {
   Database
 } from "lucide-react";
 import { cn } from "@/src/lib/utils";
-import { analyzeVoice, type VoiceAnalysisResponse } from "@/src/lib/api";
+import { analyzeVoice, type RiskLevel, type VoiceAnalysisResponse } from "@/src/lib/api";
+
+type SpeechRecognitionResultLike = {
+  isFinal: boolean;
+  [index: number]: { transcript: string };
+};
+
+type SpeechRecognitionEventLike = Event & {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+};
+
+type SpeechRecognitionLike = EventTarget & {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: Event & { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+};
+
+declare global {
+  interface Window {
+    SpeechRecognition?: new () => SpeechRecognitionLike;
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+  }
+}
+
+function hasUsableTranscript(transcript?: string) {
+  if (!transcript) return false;
+  return !transcript.toLowerCase().includes("transcription unavailable");
+}
+
+async function analyzeAudioPatterns(file: File): Promise<VoiceAnalysisResponse> {
+  const AudioContextCtor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioContextCtor) {
+    throw new Error("This browser cannot analyze audio patterns. Try Chrome or Edge.");
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const audioContext = new AudioContextCtor();
+  try {
+    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer.slice(0));
+    const sampleRate = audioBuffer.sampleRate;
+    const duration = audioBuffer.duration;
+    const channelCount = audioBuffer.numberOfChannels;
+    const frameSize = Math.max(256, Math.floor(sampleRate * 0.1));
+    const mixed = new Float32Array(audioBuffer.length);
+
+    for (let channel = 0; channel < channelCount; channel += 1) {
+      const data = audioBuffer.getChannelData(channel);
+      for (let index = 0; index < data.length; index += 1) {
+        mixed[index] += data[index] / channelCount;
+      }
+    }
+
+    const frameRms: number[] = [];
+    const frameZcr: number[] = [];
+    let totalSquares = 0;
+    let peak = 0;
+    let clippingSamples = 0;
+
+    for (let start = 0; start < mixed.length; start += frameSize) {
+      let frameSquares = 0;
+      let count = 0;
+      let zeroCrossings = 0;
+      let previous = mixed[start] || 0;
+      for (let index = start; index < Math.min(start + frameSize, mixed.length); index += 1) {
+        const value = mixed[index];
+        const abs = Math.abs(value);
+        peak = Math.max(peak, abs);
+        if (abs > 0.98) clippingSamples += 1;
+        frameSquares += value * value;
+        totalSquares += value * value;
+        if ((previous < 0 && value >= 0) || (previous >= 0 && value < 0)) {
+          zeroCrossings += 1;
+        }
+        previous = value;
+        count += 1;
+      }
+      frameRms.push(Math.sqrt(frameSquares / Math.max(1, count)));
+      frameZcr.push(zeroCrossings / Math.max(1, count));
+    }
+
+    const globalRms = Math.sqrt(totalSquares / Math.max(1, mixed.length));
+    const activeThreshold = Math.max(0.012, globalRms * 0.45);
+    const silentFrames = frameRms.filter((rms) => rms < activeThreshold).length;
+    const silenceRatio = silentFrames / Math.max(1, frameRms.length);
+    const meanRms = frameRms.reduce((sum, rms) => sum + rms, 0) / Math.max(1, frameRms.length);
+    const variance = frameRms.reduce((sum, rms) => sum + Math.pow(rms - meanRms, 2), 0) / Math.max(1, frameRms.length);
+    const energyInstability = Math.min(1, Math.sqrt(variance) / Math.max(0.001, meanRms));
+    const clippingRatio = clippingSamples / Math.max(1, mixed.length);
+    const sortedRms = [...frameRms].sort((a, b) => a - b);
+    const p10 = sortedRms[Math.floor(sortedRms.length * 0.1)] || 0;
+    const p90 = sortedRms[Math.floor(sortedRms.length * 0.9)] || 0;
+    const dynamicRange = Math.min(1, (p90 - p10) / Math.max(0.001, p90));
+    const averageZcr = frameZcr.reduce((sum, zcr) => sum + zcr, 0) / Math.max(1, frameZcr.length);
+    const roughness = Math.min(1, averageZcr / 0.18);
+    let burstChanges = 0;
+    for (let index = 1; index < frameRms.length; index += 1) {
+      if (Math.abs(frameRms[index] - frameRms[index - 1]) > Math.max(0.015, meanRms * 0.75)) {
+        burstChanges += 1;
+      }
+    }
+    const burstiness = Math.min(1, burstChanges / Math.max(1, frameRms.length * 0.35));
+
+    let pauseCount = 0;
+    let silentRun = 0;
+    let longestSilentRun = 0;
+    const pauseFrames = Math.ceil(0.35 / 0.1);
+    frameRms.forEach((rms) => {
+      if (rms < activeThreshold) {
+        silentRun += 1;
+        longestSilentRun = Math.max(longestSilentRun, silentRun);
+        return;
+      }
+      if (silentRun >= pauseFrames) pauseCount += 1;
+      silentRun = 0;
+    });
+    if (silentRun >= pauseFrames) pauseCount += 1;
+    const longestPauseSeconds = longestSilentRun * 0.1;
+    const voiceActivity = 1 - silenceRatio;
+
+    const lowVolumeStress = globalRms < 0.018 ? 18 : globalRms < 0.035 ? 8 : 0;
+    const pauseStress = Math.min(28, pauseCount * 4.5 + silenceRatio * 16 + Math.min(10, longestPauseSeconds * 3));
+    const instabilityStress = Math.min(28, energyInstability * 20 + dynamicRange * 8);
+    const roughnessStress = Math.min(18, roughness * 10 + burstiness * 8);
+    const clippingStress = Math.min(14, clippingRatio * 900);
+    const durationPenalty = duration < 3 ? 12 : duration < 6 ? 6 : 0;
+    const stressScore = Math.round(Math.min(100, 8 + lowVolumeStress + pauseStress + instabilityStress + roughnessStress + clippingStress + durationPenalty));
+
+    const anxiety = Math.min(1, 0.08 + energyInstability * 0.28 + burstiness * 0.18 + pauseCount * 0.035 + roughness * 0.12);
+    const fear = Math.min(1, 0.06 + silenceRatio * 0.32 + Math.min(0.18, longestPauseSeconds * 0.05) + (globalRms < 0.025 ? 0.1 : 0));
+    const anger = Math.min(1, 0.04 + clippingRatio * 7 + roughness * 0.18 + (peak > 0.85 ? 0.18 : 0));
+    const sadness = Math.min(1, 0.08 + silenceRatio * 0.22 + (meanRms < 0.03 ? 0.14 : 0) + (voiceActivity < 0.35 ? 0.12 : 0));
+    const calmness = Math.max(0.04, Math.min(1, 0.82 - stressScore / 125 + voiceActivity * 0.08 - burstiness * 0.08));
+
+    const riskLevel: RiskLevel = stressScore >= 65 ? "high" : stressScore >= 35 ? "medium" : "low";
+    const transcript = [
+      `Voice-pattern analysis only: ${duration.toFixed(1)}s sample.`,
+      `${pauseCount} pause${pauseCount === 1 ? "" : "s"} detected.`,
+      `Longest pause ${longestPauseSeconds.toFixed(1)}s.`,
+      `${Math.round(silenceRatio * 100)}% low-energy/silent segments.`,
+      `Energy instability ${Math.round(energyInstability * 100)}%.`,
+      `Dynamic range ${Math.round(dynamicRange * 100)}%.`,
+      `Voice roughness ${Math.round(roughness * 100)}%.`,
+      `Peak level ${Math.round(peak * 100)}%.`,
+    ].join(" ");
+
+    return {
+      transcript,
+      stress_score: stressScore,
+      emotion_scores: {
+        sadness: Number(sadness.toFixed(2)),
+        anxiety: Number(anxiety.toFixed(2)),
+        anger: Number(anger.toFixed(2)),
+        fear: Number(fear.toFixed(2)),
+        calmness: Number(calmness.toFixed(2)),
+      },
+      voice_risk_level: riskLevel,
+      confidence: duration >= 8 ? 0.72 : duration >= 4 ? 0.58 : 0.42,
+    };
+  } finally {
+    void audioContext.close();
+  }
+}
 
 export function VoiceAnalysisPage() {
   const [isRecording, setIsRecording] = useState(false);
@@ -25,21 +196,268 @@ export function VoiceAnalysisPage() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [result, setResult] = useState<VoiceAnalysisResponse | null>(null);
   const [error, setError] = useState("");
+  const [recordingStatus, setRecordingStatus] = useState("");
+  const [recordedTranscript, setRecordedTranscript] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const finalTranscriptRef = useRef("");
+  const interimTranscriptRef = useRef("");
+  const keepSpeechRecognitionAliveRef = useRef(false);
+  const speechRestartTimerRef = useRef<number | null>(null);
+
+  const stopMicrophone = () => {
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+  };
+
+  const stopSpeechRecognition = () => {
+    keepSpeechRecognitionAliveRef.current = false;
+    if (speechRestartTimerRef.current) {
+      window.clearTimeout(speechRestartTimerRef.current);
+      speechRestartTimerRef.current = null;
+    }
+
+    const recognition = speechRecognitionRef.current;
+    if (!recognition) return;
+
+    recognition.onend = null;
+    try {
+      recognition.stop();
+    } catch {
+      recognition.abort();
+    }
+    speechRecognitionRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      const recorder = mediaRecorderRef.current;
+      if (recorder?.state === "recording") {
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        recorder.onerror = null;
+        recorder.stop();
+      }
+      stopSpeechRecognition();
+      stopMicrophone();
+    };
+  }, []);
+
+  const getRecordingMimeType = () => {
+    if (typeof MediaRecorder === "undefined") return "";
+
+    const candidates = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/mp4",
+      "audio/ogg;codecs=opus",
+    ];
+
+    return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+  };
+
+  const getFileExtension = (mimeType: string) => {
+    if (mimeType.includes("ogg")) return "ogg";
+    if (mimeType.includes("mp4")) return "m4a";
+    return "webm";
+  };
+
+  const startSpeechRecognition = (resetTranscript = true): boolean => {
+    const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognitionCtor) {
+      return false;
+    }
+
+    const recognition = new SpeechRecognitionCtor();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-US";
+    if (resetTranscript) {
+      finalTranscriptRef.current = "";
+      interimTranscriptRef.current = "";
+      setRecordedTranscript("");
+    }
+
+    recognition.onresult = (event) => {
+      let interim = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        const text = result[0]?.transcript || "";
+        if (result.isFinal) {
+          finalTranscriptRef.current = `${finalTranscriptRef.current} ${text}`.trim();
+        } else {
+          interim += text;
+        }
+      }
+
+      interimTranscriptRef.current = interim.trim();
+      const combined = `${finalTranscriptRef.current} ${interimTranscriptRef.current}`.trim();
+      setRecordedTranscript(combined);
+      if (combined) {
+        setRecordingStatus("Live transcript captured. Keep speaking, then stop capture to analyze with Qwen.");
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        keepSpeechRecognitionAliveRef.current = false;
+        setIsRecording(false);
+        setError("Browser speech permission was blocked. Allow microphone/speech access in Chrome or Edge, then try Live Capture again.");
+        return;
+      }
+
+      if (event.error !== "no-speech") {
+        setRecordingStatus("Still listening. If no words appear, speak a little closer to the mic.");
+      }
+    };
+
+    recognition.onend = () => {
+      speechRecognitionRef.current = null;
+      if (keepSpeechRecognitionAliveRef.current) {
+        speechRestartTimerRef.current = window.setTimeout(() => {
+          if (keepSpeechRecognitionAliveRef.current) {
+            startSpeechRecognition(false);
+          }
+        }, 250);
+      }
+    };
+
+    try {
+      recognition.start();
+      speechRecognitionRef.current = recognition;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const startRecording = async () => {
+    setError("");
+    setRecordingStatus("Requesting microphone access...");
+    setRecordedTranscript("");
+    finalTranscriptRef.current = "";
+    interimTranscriptRef.current = "";
+    setShowResults(false);
+    setSelectedFile(null);
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setRecordingStatus("");
+      setError("This browser does not support in-page audio recording. Upload an audio file instead.");
+      setIsRecording(false);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      const mimeType = getRecordingMimeType();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const recordedMimeType = recorder.mimeType || mimeType || "audio/webm";
+        const audioBlob = new Blob(audioChunksRef.current, { type: recordedMimeType });
+
+        if (audioBlob.size === 0) {
+          setError("No audio was captured. Check your microphone permission and try again.");
+          setRecordingStatus("");
+          stopMicrophone();
+          return;
+        }
+
+        const extension = getFileExtension(recordedMimeType);
+        const audioFile = new File([audioBlob], `voiceanchor-recording-${Date.now()}.${extension}`, {
+          type: recordedMimeType,
+        });
+
+        setSelectedFile(audioFile);
+        setRecordingStatus(`Recorded ${Math.max(1, Math.round(audioBlob.size / 1024))} KB voice sample. Ready for voice-pattern analysis.`);
+        setIsRecording(false);
+        stopMicrophone();
+      };
+
+      recorder.onerror = () => {
+        setError("Recording failed. Try again, or upload an audio file instead.");
+        setRecordingStatus("");
+        setIsRecording(false);
+        stopMicrophone();
+      };
+
+      recorder.start();
+      setIsRecording(true);
+      setRecordingStatus("Recording voice patterns... speak naturally for 6-10 seconds, then stop capture.");
+    } catch (err) {
+      setRecordingStatus("");
+      setError(err instanceof DOMException && err.name === "NotAllowedError"
+        ? "Microphone permission was blocked. Allow microphone access in the browser, then try again."
+        : "Could not start microphone recording. Check that a microphone is connected.");
+      setIsRecording(false);
+      stopMicrophone();
+    }
+  };
+
+  const stopRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state === "recording") {
+      setRecordingStatus("Preparing voice-pattern sample...");
+      recorder.stop();
+      return;
+    }
+
+    setIsRecording(false);
+    stopMicrophone();
+  };
+
+  const handleRecordingClick = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      void startRecording();
+    }
+  };
 
   const startAnalysis = async () => {
+    if (isRecording) {
+      setError("Stop the recording first, then analyze the captured voice patterns.");
+      return;
+    }
+
     if (!selectedFile) {
-      setError("Upload a real audio file first so VoiceAnchor can transcribe and analyze it.");
+      setError("Record or upload a voice sample first so VoiceAnchor can analyze voice patterns.");
       return;
     }
 
     setIsAnalyzing(true);
     setError("");
     try {
-      const analysis = await analyzeVoice(selectedFile);
+      const analysis = recordedTranscript.trim()
+        ? await analyzeVoice(selectedFile, recordedTranscript)
+        : await analyzeAudioPatterns(selectedFile);
       setResult(analysis);
       setShowResults(true);
-      localStorage.setItem("voiceanchor:lastVoiceAnalysis", JSON.stringify(analysis));
+      if (hasUsableTranscript(analysis.transcript)) {
+        localStorage.setItem("voiceanchor:lastVoiceAnalysis", JSON.stringify(analysis));
+      } else {
+        localStorage.removeItem("voiceanchor:lastVoiceAnalysis");
+        setError("VoiceAnchor could not analyze this sample. Try a clearer 6-10 second voice note or upload a supported audio file.");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Voice analysis failed. Check that the backend is running.");
     } finally {
@@ -73,13 +491,13 @@ export function VoiceAnalysisPage() {
           </div>
           
           <h2 className="text-3xl font-black mb-6 text-[#2C3639] tracking-tight italic">Voice Biomarker Scan</h2>
-          <p className="text-text-secondary max-w-md mb-14 leading-relaxed font-medium">
-            Record a 10-second vocal sample to map your current emotional stability index through clinical-grade neural biomarkers.
+            <p className="text-text-secondary max-w-md mb-14 leading-relaxed font-medium">
+            Record or upload a voice sample. VoiceAnchor analyzes pauses, silence, intensity, and energy shifts without transcription.
           </p>
           
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-8 w-full max-w-lg">
             <button 
-              onClick={() => setIsRecording(!isRecording)}
+              onClick={handleRecordingClick}
               className={cn(
                 "flex flex-col items-center justify-center gap-6 p-10 rounded-[2.5rem] border-2 transition-all duration-700 shadow-xl",
                 isRecording 
@@ -90,7 +508,7 @@ export function VoiceAnalysisPage() {
               <div className={cn("p-4 rounded-2xl", isRecording ? "bg-accent-red/10 animate-pulse" : "bg-primary/5")}>
                 <Mic className={cn("w-8 h-8 transition-colors duration-700", isRecording ? "text-accent-red" : "text-primary")} />
               </div>
-              <span className="text-[11px] font-black uppercase tracking-[0.2em] text-[#2C3639]">{isRecording ? "Terminate Scan" : "Live Capture"}</span>
+              <span className="text-[11px] font-black uppercase tracking-[0.2em] text-[#2C3639]">{isRecording ? "Stop Capture" : "Live Capture"}</span>
             </button>
 
             <button
@@ -109,11 +527,45 @@ export function VoiceAnalysisPage() {
               type="file"
               accept=".mp3,.wav,.m4a,.webm,.ogg,audio/*"
               className="hidden"
-              onChange={(event) => setSelectedFile(event.target.files?.[0] || null)}
+              onChange={(event) => {
+                setSelectedFile(event.target.files?.[0] || null);
+                setRecordedTranscript("");
+                setRecordingStatus(event.target.files?.[0]
+                  ? "Audio selected. Ready for voice-pattern analysis."
+                  : "");
+                setError("");
+                setShowResults(false);
+              }}
             />
           </div>
 
           <div className="mt-14 w-full max-w-lg">
+             {recordingStatus && (
+               <div className="mb-6 rounded-2xl border border-primary/15 bg-primary/5 px-5 py-4 text-sm font-bold text-primary">
+                 {recordingStatus}
+               </div>
+             )}
+             {recordedTranscript && !isRecording && (
+               <div className="mb-6 rounded-2xl border border-[#5C675D]/10 bg-white/60 px-5 py-4 text-left text-sm font-semibold text-[#2C3639]">
+                 <span className="block text-[10px] font-black uppercase tracking-[0.2em] text-primary mb-2">Optional spoken context</span>
+                 {recordedTranscript}
+               </div>
+             )}
+             <label className="mb-6 block rounded-2xl border border-[#5C675D]/10 bg-white/60 px-5 py-4 text-left shadow-inner">
+               <span className="block text-[10px] font-black uppercase tracking-[0.2em] text-primary mb-3">
+                 Optional context
+               </span>
+               <textarea
+                value={recordedTranscript}
+                onChange={(event) => {
+                  setRecordedTranscript(event.target.value);
+                  setError("");
+                }}
+                rows={4}
+                placeholder="Optional: add what the voice note was about. Leave blank to analyze only voice patterns."
+                className="w-full resize-none bg-transparent text-sm font-semibold text-[#2C3639] placeholder:text-text-muted/50 outline-none"
+               />
+             </label>
              {error && (
                <div className="mb-6 rounded-2xl border border-accent-red/20 bg-accent-red/5 px-5 py-4 text-sm font-bold text-accent-red">
                  {error}
@@ -121,7 +573,7 @@ export function VoiceAnalysisPage() {
              )}
              <button 
               onClick={startAnalysis}
-              disabled={isAnalyzing}
+              disabled={isAnalyzing || isRecording}
               className="w-full bg-[#2C3639] text-white py-6 rounded-[2rem] text-[11px] font-black uppercase tracking-[0.3em] flex items-center justify-center gap-4 disabled:opacity-50 shadow-2xl hover:-translate-y-1 transition-all"
              >
                 {isAnalyzing ? (
@@ -134,7 +586,7 @@ export function VoiceAnalysisPage() {
                 ) : (
                   <>
                     <Scan className="w-5 h-5 text-primary" />
-                    {selectedFile ? "Analyze Uploaded Voice" : "Upload Audio To Analyze"}
+                    {isRecording ? "Stop Recording First" : selectedFile ? "Analyze Voice Patterns" : "Record Or Upload Voice"}
                   </>
                 )}
              </button>
@@ -223,10 +675,10 @@ export function VoiceAnalysisPage() {
                  </div>
                  <h4 className="font-black flex items-center gap-4 mb-6 text-white/50 text-[12px] uppercase tracking-[0.2em]">
                    <Info className="w-5 h-5 text-primary" />
-                   AI Interpretation
+                   Voice Pattern Interpretation
                  </h4>
                  <p className="text-sm text-white/80 leading-relaxed italic pr-6 font-medium">
-                   "{result?.transcript || "Transcript unavailable."}"
+                   "{result?.transcript || "Record or upload a voice sample to analyze pauses, silence, intensity, and energy shifts."}"
                  </p>
                  <div className="mt-8 grid grid-cols-2 gap-3">
                   {result && Object.entries(result.emotion_scores).map(([emotion, score]) => (
@@ -246,9 +698,13 @@ export function VoiceAnalysisPage() {
               <div className="grid grid-cols-2 gap-6">
                  <button
                     onClick={() => {
+                      if (isRecording) stopRecording();
                       setResult(null);
                       setSelectedFile(null);
                       setShowResults(false);
+                      setRecordedTranscript("");
+                      setRecordingStatus("");
+                      setError("");
                     }}
                     className="px-6 py-5 rounded-[1.5rem] bg-white border border-[#5C675D]/10 text-[#2C3639] text-[10px] font-black uppercase tracking-[0.2em] shadow-lg hover:shadow-xl transition-all flex items-center justify-center gap-3 active:translate-y-0"
                   >

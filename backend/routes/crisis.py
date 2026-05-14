@@ -18,6 +18,7 @@ class CrisisMessageRequest(BaseModel):
     risk_level: Optional[str] = Field(default=None, description="Current risk level if known")
     emotions: Optional[List[str]] = Field(default=None, description="Currently detected emotions")
     stress_level: Optional[int] = Field(default=None, ge=0, le=10, description="Current stress level")
+    conversation_history: Optional[List[str]] = Field(default=None, description="Recent chat turns for continuity")
 
 
 class CrisisMessageResponse(BaseModel):
@@ -42,13 +43,14 @@ async def crisis_chat(request: CrisisMessageRequest):
             user_message=request.message,
             risk_level=request.risk_level,
             emotions=request.emotions,
-            stress_level=request.stress_level
+            stress_level=request.stress_level,
+            conversation_history=request.conversation_history,
         )
         return CrisisMessageResponse(**result)
     except Exception as e:
         logger.error(f"Crisis chat endpoint failed: {e}")
         return CrisisMessageResponse(
-            response="I hear you, and I'm glad you're reaching out. If you're in immediate distress, please call 988 or text HOME to 741741. You don't have to go through this alone.",
+            response="Something in this moment sounds heavy enough that it should not stay only with you. iCall is at 9152987821 and Vandrevala Foundation is at 1860-2662-345; what would make reaching out possible right now?",
             risk_level="medium",
             emotions=["concern"],
             needs_escalation=False

@@ -9,55 +9,8 @@ async function startServer() {
 
   app.use(express.json());
 
-  // API Routes
-  app.post("/api/analyze-relapse", (req, res) => {
-    // Mock simulation for demo impact
-    const responses = [
-      {
-        risk_level: "Stable",
-        risk_score: 12,
-        emotion_detected: ["Calm", "Reflective"],
-        summary: "Patient shows consistent voice patterns. No immediate risk detected.",
-        recommended_actions: ["Continue morning meditation", "Log daily mood"],
-        needs_escalation: false
-      },
-      {
-        risk_level: "Elevated",
-        risk_score: 45,
-        emotion_detected: ["Anxious", "Stressed"],
-        summary: "Increased pitch volatility detected. Signs of acute stress.",
-        recommended_actions: ["Engage in Ai breathwork", "Contact mentor"],
-        needs_escalation: false
-      },
-      {
-        risk_level: "Critical",
-        risk_score: 88,
-        emotion_detected: ["Panic", "Despair"],
-        summary: "Severe vocal tremors and high speech speed. Immediate crisis intervention recommended.",
-        recommended_actions: ["Connect to Emergency Response", "Voice Lock Protocol"],
-        needs_escalation: true
-      }
-    ];
-
-    // For demo, we rotate or pick based on some input if needed
-    // Defaulting to Elevated for interesting UI state
-    res.json(responses[1]);
-  });
-
-  app.post("/api/analyze-voice", (req, res) => {
-    res.json({
-      transcript: "I've been feeling a lot of pressure lately... I'm worried about tonight.",
-      stress_score: 72,
-      emotion_scores: {
-        anxiety: 0.85,
-        sadness: 0.42,
-        calm: 0.12,
-        instability: 0.68
-      },
-      voice_risk_level: "Warning",
-      confidence: 0.94
-    });
-  });
+  // No mock API routes — all API calls go directly to the FastAPI backend
+  // on port 8000 via the frontend's fetch() calls in src/lib/api.ts
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production" && !isProductionBundle) {

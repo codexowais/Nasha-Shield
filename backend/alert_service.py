@@ -4,8 +4,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 SMS_MESSAGE = (
-    "NashaShield AI detected a possible emergency-risk signal. "
-    "Please check immediately and contact local emergency services if needed."
+    "Someone you care about may need support tonight. "
+    "A calm check-in from you could matter right now."
 )
 
 

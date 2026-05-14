@@ -6,6 +6,32 @@ class RiskRequest(BaseModel):
     text: str
 
 
+class VulnerabilityExplainRequest(BaseModel):
+    component: str = ""
+    version: str = ""
+    cve_id: str = ""
+    severity: str = ""
+    cvss_score: Optional[float] = None
+    description: str = ""
+    recommended_action: str = ""
+
+
+class AIExplanation(BaseModel):
+    summary: str
+    risk_level: str
+    why_it_matters: str
+    possible_impact: str
+    recommended_fix: str
+    simple_explanation: str
+
+
+class AIExplainResponse(BaseModel):
+    success: bool = True
+    ai_provider: str
+    model: str
+    explanation: AIExplanation
+
+
 class RiskResponse(BaseModel):
     success: bool = True
     input: str = ""

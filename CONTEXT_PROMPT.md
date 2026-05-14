@@ -620,6 +620,205 @@ python -m uvicorn main:app --reload --port 8000
 
 ---
 
+## VOICEANCHOR PROMPT INTEGRATION UPDATE - 2026-05-13
+
+### Source File Analyzed
+- `voiceanchor_prompts.md`
+
+### Integration Summary
+- The VoiceAnchor prompt set from `voiceanchor_prompts.md` was applied to the backend prompt framework.
+- Runtime API contracts were preserved. Prompt outputs may contain richer fields, but services normalize them into the existing response schemas.
+- Ollama/Qwen remains the first AI provider path, Gemini remains the cloud fallback, and deterministic fallbacks remain the final safety layer.
+
+### Files Updated
+- `backend/prompts/templates.py`
+  - Replaced the older prompt framework with the VoiceAnchor prompt set.
+  - Added/updated:
+    - `VOICEANCHOR_IDENTITY`
+    - `RELAPSE_ANALYSIS_SYSTEM_PROMPT`
+    - `RELAPSE_ANALYSIS_USER_PROMPT`
+    - `VOICE_EMOTION_SYSTEM_PROMPT`
+    - `VOICE_EMOTION_USER_PROMPT`
+    - `CRISIS_CONVERSATION_SYSTEM_PROMPT`
+    - `CRISIS_CONVERSATION_USER_PROMPT`
+    - `JOURNAL_REFLECTION_SYSTEM_PROMPT`
+    - `JOURNAL_REFLECTION_USER_PROMPT`
+    - `RECOVERY_MIRROR_SYSTEM_PROMPT`
+    - `RECOVERY_MIRROR_USER_PROMPT`
+    - `SPONSOR_ALERT_SMS_PROMPT`
+  - File was normalized to stable ASCII to avoid PowerShell mojibake issues.
+
+- `backend/services/crisis_responder.py`
+  - Crisis AI output now expects JSON from the new prompt.
+  - Normalizes model output into the existing crisis route response:
+```json
+{
+  "response": "string",
+  "risk_level": "low|medium|high",
+  "emotions": [],
+  "needs_escalation": false
+}
+```
+  - Added support for the new escalation trigger phrases:
+    - `already used`
+    - `have a bottle`
+    - `have pills`
+    - `it's too late`
+    - `done fighting`
+    - `i give up`
+  - High-risk fallback responses now include India-focused crisis resources:
+    - iCall: `9152987821`
+    - Vandrevala Foundation: `1860-2662-345`
+
+- `backend/services/voice_processor.py`
+  - AI voice analysis now accepts the nested prompt output:
+```json
+{
+  "emotion_scores": {
+    "sadness": 0.0,
+    "anxiety": 0.0,
+    "anger": 0.0,
+    "fear": 0.0,
+    "calmness": 0.0
+  },
+  "stress_score": 0,
+  "voice_risk_level": "low|medium|high",
+  "confidence": 0.0
+}
+```
+  - Extra prompt fields such as `transcript_summary`, `dominant_emotion`, and `key_phrases` are currently ignored because the immutable `VoiceAnalysisResponse` schema does not expose them.
+
+- `backend/services/journal_reflector.py`
+  - `JOURNAL_REFLECTION_USER_PROMPT` now receives both:
+    - `journal_text`
+    - `risk_level`
+
+- `backend/services/relapse_analyzer.py`
+  - Added new escalation phrases from the VoiceAnchor prompt set.
+  - Updated heuristic sleep scoring to match the prompt:
+    - `<5h = +12`
+    - `<7h = +6`
+    - `>=8h = -5`
+  - Updated heuristic risk thresholds:
+    - `0-30 = low`
+    - `31-60 = medium`
+    - `61-100 = high`
+  - Escalation actions now use iCall and Vandrevala resources instead of US-only crisis copy.
+
+- `backend/routes/crisis.py`
+  - Endpoint fallback copy now uses iCall and Vandrevala resources.
+
+- `backend/alert_service.py`
+  - Twilio SMS body was changed from robotic alert language to a warmer trusted-contact check-in:
+```text
+Someone you care about may need support tonight. A calm check-in from you could matter right now.
+```
+
+### Important Contract Notes
+- Do not change the public schemas unless explicitly requested.
+- Crisis prompt returns JSON internally, but `/api/crisis-chat` response remains unchanged.
+- Voice prompt returns richer JSON internally, but `/api/analyze-voice` still returns:
+```json
+{
+  "transcript": "",
+  "stress_score": 0,
+  "emotion_scores": {
+    "sadness": 0,
+    "anxiety": 0,
+    "anger": 0,
+    "fear": 0,
+    "calmness": 0
+  },
+  "voice_risk_level": "low|medium|high",
+  "confidence": 0
+}
+```
+- `RECOVERY_MIRROR_*` and `SPONSOR_ALERT_SMS_PROMPT` are available in `templates.py` for future features, but no route currently consumes them.
+
+### Validation
+- Python AST parse passed for updated backend files.
+- Prompt placeholder formatting passed for relapse, voice, crisis, and journal prompts.
+- Service-level fallback smoke test passed with `OLLAMA_ENABLED=false`.
+- Direct `py_compile` was not used because Windows denied writing into `backend/prompts/__pycache__`; AST parsing validated syntax without writing bytecode.
+
+---
+
+## OLLAMA PROVIDER CONTEXT UPDATE - 2026-05-13
+
+### File Analyzed
+- `backend/services/ollama_provider.py`
+
+### Current Role
+- `ollama_provider.py` is the local AI provider wrapper for VoiceAnchor.
+- It is designed as the primary AI provider path for local Qwen 2.5 inference through Ollama.
+- Gemini and OpenAI remain cloud fallbacks or transcription providers, but emotional analysis and natural language generation should try Ollama first when enabled.
+
+### Provider Configuration
+- Ollama settings are loaded from `backend/config/settings.py`:
+```env
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen2.5
+OLLAMA_TIMEOUT=30
+OLLAMA_ENABLED=true
+```
+- Default local endpoint:
+```http
+http://localhost:11434/api/generate
+```
+- The provider sends:
+  - `model`: configured `OLLAMA_MODEL`
+  - `prompt`: user prompt
+  - `system`: system prompt
+  - `stream`: `false`
+  - `options.temperature`
+  - `options.num_predict`
+  - `options.top_p = 0.9`
+  - `options.repeat_penalty = 1.1`
+
+### Exported Provider Functions
+- `ollama_generate(system_prompt, user_prompt, temperature=0.4, max_tokens=1024)`
+  - Sends the raw request to Ollama.
+  - Returns raw text from `response["response"]`.
+  - Returns `None` when disabled, unreachable, timed out, empty, or failed.
+- `ollama_generate_json(system_prompt, user_prompt, temperature=0.3, max_tokens=1024)`
+  - Calls `ollama_generate`.
+  - Extracts and parses the first JSON object from direct JSON, markdown fenced JSON, or prose-wrapped JSON.
+  - Returns `None` if no valid JSON object can be extracted.
+- `ollama_generate_text(system_prompt, user_prompt, temperature=0.5, max_tokens=300)`
+  - Calls `ollama_generate`.
+  - Cleans wrapping quotes and markdown fences.
+  - Returns natural language text.
+- `ollama_health_check()`
+  - Calls `GET /api/tags`.
+  - Returns `true` only when Ollama is enabled and reachable.
+
+### Runtime Integration
+- `backend/services/relapse_analyzer.py`
+  - Provider chain: Ollama -> Gemini -> deterministic heuristic.
+  - Uses `ollama_generate_json` with `RELAPSE_ANALYSIS_SYSTEM_PROMPT`.
+- `backend/services/voice_processor.py`
+  - Transcription still uses OpenAI Whisper -> Gemini -> demo/fallback.
+  - Transcript emotion analysis uses Ollama -> Gemini -> heuristic.
+- `backend/services/crisis_responder.py`
+  - Provider chain: Ollama -> Gemini -> heuristic response.
+  - Uses `ollama_generate_text`.
+- `backend/services/journal_reflector.py`
+  - Provider chain: Ollama -> Gemini -> heuristic reflection.
+  - Uses `ollama_generate_text`.
+
+### Operational Notes
+- For the best local demo, run Ollama separately before starting FastAPI:
+```bash
+ollama serve
+ollama pull qwen2.5
+```
+- Backend still works if Ollama is unavailable because each service falls through to Gemini or deterministic fallbacks.
+- `OLLAMA_ENABLED=false` disables the local provider cleanly.
+- Keep prompts compact and explicit because Qwen 2.5 through Ollama is the first model to receive most prompt templates.
+- Structured endpoints must continue to request strict JSON and validate model output before returning API responses.
+
+---
+
 ## NON-DEMO OUTPUT CONFIGURATION UPDATE - 2026-05-13
 
 ### What Changed

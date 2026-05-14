@@ -5,13 +5,22 @@ import os
 import uuid
 import logging
 from pathlib import Path
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from typing import Optional
+
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 
 from backend.schemas.voice import VoiceAnalysisResponse
 from backend.schemas.relapse import ErrorResponse
 from backend.services.voice_processor import process_voice
 from backend.utils.fallbacks import get_voice_fallback
-from backend.config.settings import TEMP_AUDIO_DIR, ALLOWED_AUDIO_TYPES, MAX_AUDIO_SIZE_MB
+from backend.config.settings import (
+    TEMP_AUDIO_DIR,
+    ALLOWED_AUDIO_TYPES,
+    MAX_AUDIO_SIZE_MB,
+    OPENAI_API_KEY,
+    GEMINI_API_KEY,
+    DEMO_MODE,
+)
 
 logger = logging.getLogger("voiceanchor.routes.voice")
 router = APIRouter()
@@ -22,12 +31,34 @@ router = APIRouter()
     response_model=VoiceAnalysisResponse,
     responses={400: {"model": ErrorResponse}, 500: {"model": ErrorResponse}}
 )
-async def analyze_voice(file: UploadFile = File(...)):
+async def analyze_voice(file: Optional[UploadFile] = File(default=None), transcript: Optional[str] = Form(default=None)):
     """
     Analyze uploaded audio for emotional distress and stress indicators.
     Accepts .mp3, .wav, .m4a, .webm, .ogg files.
+    If a browser-provided transcript is present, audio is optional and Ollama/Gemini can analyze text directly.
     """
     try:
+        clean_transcript = (transcript or "").strip()
+        if not file:
+            if not clean_transcript:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error": True, "message": "Provide an audio file or a browser transcript."}
+            )
+            return await process_voice("", "browser-transcript", provided_transcript=clean_transcript)
+
+        if not clean_transcript and not OPENAI_API_KEY and not GEMINI_API_KEY and not DEMO_MODE:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": True,
+                    "message": (
+                        "Qwen can analyze a transcript, but this local Qwen model cannot transcribe raw audio. "
+                        "Use Live Capture or paste the transcript, or configure OpenAI/Gemini transcription keys."
+                    ),
+                },
+            )
+
         # Validate file extension
         file_ext = Path(file.filename or "audio.wav").suffix.lower()
         if file_ext not in ALLOWED_AUDIO_TYPES:
@@ -53,7 +84,17 @@ async def analyze_voice(file: UploadFile = File(...)):
             f.write(content)
 
         # Process
-        result = await process_voice(temp_path, file.filename or "audio")
+        result = await process_voice(temp_path, file.filename or "audio", provided_transcript=clean_transcript)
+        if "transcription unavailable" in result.transcript.lower():
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "error": True,
+                    "message": (
+                        "Audio transcription was unavailable. Use Live Capture or paste the transcript so Qwen can analyze it."
+                    ),
+                },
+            )
         return result
 
     except HTTPException:

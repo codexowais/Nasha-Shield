@@ -1,12 +1,16 @@
 import { motion, AnimatePresence } from "motion/react";
 import { Link } from "react-router-dom";
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { Menu, X as CloseIcon } from "lucide-react";
 import { Mic2, Heart, Shield, Zap, ArrowRight, Activity, Users, Lock } from "lucide-react";
 import { AIOrbAnimation } from "@/src/components/ai/AIOrbAnimation";
 import { StartupLoader } from "@/src/components/ui/StartupLoader";
+import { useAuth } from "@/src/lib/auth";
 
 export function LandingPage() {
   const [isLoading, setIsLoading] = useState(true);
+  const { isAuthenticated } = useAuth();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   return (
     <>
@@ -48,13 +52,51 @@ export function LandingPage() {
           </div>
           <div className="hidden md:flex items-center gap-8 text-sm font-medium text-text-muted">
             <a href="#features" className="hover:text-text-primary transition-colors">Features</a>
-            <a href="#science" className="hover:text-text-primary transition-colors">The Science</a>
             <a href="#privacy" className="hover:text-text-primary transition-colors">Privacy</a>
-            <Link to="/dashboard" className="glass-button bg-primary text-white hover:bg-primary-hover shadow-lg shadow-primary/20">
-              Platform Login
-            </Link>
+            {isAuthenticated ? (
+              <Link to="/dashboard" className="glass-button bg-primary text-white hover:bg-primary-hover shadow-lg shadow-primary/20">
+                Dashboard
+              </Link>
+            ) : (
+              <>
+                <Link to="/signin" className="hover:text-text-primary transition-colors">Sign In</Link>
+                <Link to="/signup" className="glass-button bg-primary text-white hover:bg-primary-hover shadow-lg shadow-primary/20">
+                  Get Started
+                </Link>
+              </>
+            )}
           </div>
+
+          {/* Mobile menu button */}
+          <button onClick={() => setMobileNavOpen(!mobileNavOpen)} className="md:hidden p-2 text-text-primary">
+            {mobileNavOpen ? <CloseIcon className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
         </div>
+
+        {/* Mobile nav dropdown */}
+        <AnimatePresence>
+          {mobileNavOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="absolute top-full left-4 right-4 mt-2 glass-card bg-white/90 backdrop-blur-xl p-6 space-y-4 md:hidden shadow-2xl"
+            >
+              <a href="#features" onClick={() => setMobileNavOpen(false)} className="block py-2 text-sm font-medium text-text-muted hover:text-text-primary">Features</a>
+              <a href="#privacy" onClick={() => setMobileNavOpen(false)} className="block py-2 text-sm font-medium text-text-muted hover:text-text-primary">Privacy</a>
+              <div className="pt-2 border-t border-[#5C675D]/10 space-y-3">
+                {isAuthenticated ? (
+                  <Link to="/dashboard" className="block w-full primary-button py-3 text-center text-sm font-bold">Dashboard</Link>
+                ) : (
+                  <>
+                    <Link to="/signin" className="block w-full py-3 text-center text-sm font-medium text-text-primary hover:text-primary">Sign In</Link>
+                    <Link to="/signup" className="block w-full primary-button py-3 text-center text-sm font-bold">Get Started</Link>
+                  </>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </nav>
 
       {/* Hero Section */}
@@ -105,8 +147,8 @@ export function LandingPage() {
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-6">
-            <Link to="/dashboard" className="primary-button px-10 py-5 flex items-center gap-3 group text-[10px] font-black uppercase tracking-[0.2em] shadow-[0_20px_40px_rgba(95,111,82,0.25)] hover:shadow-[0_25px_50px_rgba(95,111,82,0.35)] transition-all">
-              Begin Your Journey
+            <Link to={isAuthenticated ? "/dashboard" : "/signup"} className="primary-button px-10 py-5 flex items-center gap-3 group text-[10px] font-black uppercase tracking-[0.2em] shadow-[0_20px_40px_rgba(95,111,82,0.25)] hover:shadow-[0_25px_50px_rgba(95,111,82,0.35)] transition-all">
+              {isAuthenticated ? "Go to Dashboard" : "Begin Your Path"}
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
             </Link>
             <button className="glass-button bg-white/60 text-[#2C3639] hover:bg-white hover:shadow-xl border-white/60 text-[10px] font-black uppercase tracking-[0.2em] px-10 py-5 transition-all">
@@ -238,8 +280,8 @@ export function LandingPage() {
             Join thousands of individuals using Nasha Shield Ai to maintain emotional equilibrium.
           </p>
           <div className="flex justify-center flex-wrap gap-4">
-            <Link to="/dashboard" className="primary-button px-12 py-4 text-sm font-bold uppercase tracking-widest">
-              Begin Free Trial
+            <Link to={isAuthenticated ? "/dashboard" : "/signup"} className="primary-button px-12 py-4 text-sm font-bold uppercase tracking-widest">
+              {isAuthenticated ? "Open Dashboard" : "Create Free Account"}
             </Link>
           </div>
         </motion.div>

@@ -12,12 +12,15 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from models import (
+    AIExplainResponse,
     RiskRequest,
     RiskResponse,
+    VulnerabilityExplainRequest,
     VoiceRiskRequest,
     VoiceRiskResponse,
     DashboardStats,
 )
+from ai_service import HF_ROUTER_MODEL, HF_ROUTER_PROVIDER, generate_ai_explanation
 from risk_engine import analyze_risk, clamp_score, get_risk_level
 from voice_engine import analyze_voice_behaviour
 from empathy_service import generate_empathetic_response
@@ -73,6 +76,33 @@ if VOICEANCHOR_ROUTES_AVAILABLE:
 
 # In-memory summary storage (no personal data)
 analyzed_cases: list[dict] = []
+
+
+@app.post("/ai/explain", response_model=AIExplainResponse)
+def explain_vulnerability(request: VulnerabilityExplainRequest):
+    """Generate a simple AI explanation for a firmware/security vulnerability result."""
+    if not any([request.component.strip(), request.cve_id.strip(), request.description.strip()]):
+        raise HTTPException(
+            status_code=422,
+            detail="Provide at least a component, CVE ID, or vulnerability description.",
+        )
+
+    explanation = generate_ai_explanation(
+        component=request.component,
+        version=request.version,
+        cve_id=request.cve_id,
+        severity=request.severity,
+        cvss_score=request.cvss_score if request.cvss_score is not None else "",
+        description=request.description,
+        recommended_action=request.recommended_action,
+    )
+
+    return AIExplainResponse(
+        success=True,
+        ai_provider=HF_ROUTER_PROVIDER,
+        model=HF_ROUTER_MODEL,
+        explanation=explanation,
+    )
 
 
 @app.exception_handler(HTTPException)

@@ -6,6 +6,7 @@ import {
   AlertCircle, 
   BookOpen, 
   Heart,
+  HeartPulse,
   Bell,
   LogOut,
   Menu,
@@ -18,6 +19,7 @@ import { useAuth } from "@/src/lib/auth";
 const navItems = [
   { icon: LayoutDashboard, label: "Dashboard", href: "/dashboard" },
   { icon: Mic2, label: "Voice Scan", href: "/voice-analysis" },
+  { icon: HeartPulse, label: "Health Intel", href: "/health-intelligence" },
   { icon: AlertCircle, label: "Crisis Support", href: "/crisis" },
   { icon: BookOpen, label: "Journal", href: "/journal" },
   { icon: Heart, label: "Recovery", href: "/recovery" },

@@ -86,6 +86,20 @@
   animation: pulse-slow 12s ease-in-out infinite;
 }
 
+.health-intel-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.075) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.075) 1px, transparent 1px),
+    radial-gradient(circle at 18% 18%, rgba(169, 179, 136, 0.22), transparent 32%),
+    radial-gradient(circle at 78% 72%, rgba(85, 124, 131, 0.24), transparent 30%);
+  background-size: 34px 34px, 34px 34px, 100% 100%, 100% 100%;
+}
+
+.health-intel-page button,
+.health-intel-page a {
+  touch-action: manipulation;
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;
@@ -128,4 +142,3 @@ html {
     -webkit-tap-highlight-color: transparent;
   }
 }
-

@@ -9,6 +9,7 @@ import { LandingPage } from "./pages/LandingPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { CrisisPage } from "./pages/CrisisPage";
 import { VoiceAnalysisPage } from "./pages/VoiceAnalysisPage";
+import { HealthIntelligencePage } from "./pages/HealthIntelligencePage";
 import { JournalPage } from "./pages/JournalPage";
 import { RecoveryPage } from "./pages/RecoveryPage";
 import { SignInPage } from "./pages/SignInPage";
@@ -106,6 +107,14 @@ function AnimatedRoutes() {
               <PageWrapper><Layout><VoiceAnalysisPage /></Layout></PageWrapper>
             </ProtectedRoute>
           } 
+        />
+        <Route
+          path="/health-intelligence"
+          element={
+            <ProtectedRoute>
+              <PageWrapper><Layout><HealthIntelligencePage /></Layout></PageWrapper>
+            </ProtectedRoute>
+          }
         />
         <Route 
           path="/journal" 
